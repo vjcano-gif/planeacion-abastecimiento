@@ -45,12 +45,26 @@
 
   /* ---------- Utilidades ---------- */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  var nf0 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }), nf1 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 }), nf2 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
+  var EN = !!(window.I18N && window.I18N.lang === 'en'), LOC = EN ? 'en-US' : 'es-CO';
+  var nf0 = new Intl.NumberFormat(LOC, { maximumFractionDigits: 0 }), nf1 = new Intl.NumberFormat(LOC, { maximumFractionDigits: 1 }), nf2 = new Intl.NumberFormat(LOC, { maximumFractionDigits: 2 });
   function f0(n) { return n == null || isNaN(n) ? '—' : nf0.format(n); }
   function f1(n) { return n == null || isNaN(n) ? '—' : nf1.format(n); }
   function f2(n) { return n == null || isNaN(n) ? '—' : nf2.format(n); }
   function pc(n) { return n == null || isNaN(n) ? '—' : nf0.format(n * 100) + ' %'; }
-  function fecha(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '—'; }
+  function fecha(iso) { return !iso ? '—' : EN ? iso.slice(0, 10) : iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4); }
+  // Estado de los buffers como un buffer: cada franja es un color, con su cuenta y su porcentaje
+  var ORDEN_COL = ['azul', 'verde', 'amarillo', 'rojo', 'oscuro', 'gris'];
+  function semaforo(rows, campo) {
+    var c = {}, tot = rows.length || 1;
+    rows.forEach(function (r) { c[r[campo]] = (c[r[campo]] || 0) + 1; });
+    var pila = '', filas = '';
+    ORDEN_COL.forEach(function (k) {
+      if (!c[k]) return;
+      pila += '<span style="flex:' + Math.max(c[k] / tot, 0.07) + ';background:' + HEX[k] + '"></span>';
+      filas += '<div class="sf-f"><i style="background:' + HEX[k] + '"></i><b>' + c[k] + '</b><span>' + NOMBRE[k] + '</span><em>' + pc(c[k] / tot) + '</em></div>';
+    });
+    return '<div class="sf"><div class="sf-p">' + pila + '</div><div class="sf-l">' + filas + '</div></div>';
+  }
   function nombre(r) { return '<b>' + esc(r.sku) + '</b>' + (r.ubicacion ? ' · ' + esc(r.ubicacion) : '') + '<small>' + esc(r.descripcion) + '</small>'; }
   function chip(c, t) { return '<span class="chip c-' + c + '">' + esc(t) + '</span>'; }
   function conBuffer() { return R.items.filter(function (r) { return r.buffer; }); }
@@ -189,8 +203,8 @@
     h += '<div class="kpis">' +
       '<div class="kpi"><b>$ ' + f0(vInv) + '</b><span>inventario disponible valorizado</span></div>' +
       '<div class="kpi"><b>$ ' + f0(vObj) + '</b><span>inventario promedio objetivo (rojo + verde/2)</span></div></div>';
-    h += '<div class="grid2"><div class="card"><h3>Planeación: color del flujo neto</h3>' + dist(b, 'colorPlan') + '</div>' +
-      '<div class="card"><h3>Ejecución: color del inventario disponible</h3>' + dist(b, 'colorEjec') + '</div></div>';
+    h += '<div class="grid2"><div class="card"><h3>Planeación: dónde está el flujo neto</h3><p class="nota" style="margin:-6px 0 12px">Decide qué se pide hoy.</p>' + semaforo(b, 'colorPlan') + '</div>' +
+      '<div class="card"><h3>Ejecución: dónde está el inventario disponible</h3><p class="nota" style="margin:-6px 0 12px">Decide qué orden abierta se acelera.</p>' + semaforo(b, 'colorEjec') + '</div></div>';
     h += '<div class="card"><h3>Tablero de buffers: los ' + Math.min(14, b.length) + ' más urgentes</h3>' + tablero(b.slice().sort(function (x, y) { return x.prioridad - y.prioridad; }).slice(0, 14)) +
       '<div class="leyenda"><span><i style="background:#1c2430"></i>Inventario disponible</span><span><i style="border-left:2px dashed #1f5fbf;width:0;height:12px;border-radius:0"></i>Flujo neto</span><span>El punto superior es el color de planeación. Cada columna está en proporción a su tope verde.</span></div></div>';
     h += '<div class="card"><h3>Prioridades más urgentes</h3><div class="tw"><table><tr><th>Artículo</th><th>Prioridad</th><th>Flujo neto</th><th>Tope verde</th><th>Orden sugerida</th><th class="l">Buffer</th></tr>' +
@@ -1337,6 +1351,22 @@
     { g: 'Aprender', items: [['metodo', 'Método'], ['juego', 'Juego de la cadena'], ['ayuda', 'Cómo se calcula']] },
     { g: 'Configurar', items: [['datos', 'Datos'], ['ajustes', 'Ajustes']] }
   ];
+  var ICON = {
+    resumen: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
+    estr: '<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5L5 16.5M12 11.5l7 5"/>',
+    buffers: '<rect x="6" y="3" width="12" height="5" rx="1"/><rect x="6" y="9.5" width="12" height="5" rx="1"/><rect x="6" y="16" width="12" height="5" rx="1"/>',
+    pron: '<path d="M3 17l5-6 4 3 5-8 4 5"/><path d="M3 21h18"/>',
+    proy: '<path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/>',
+    plan: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.5h6V4M8.5 10h7M8.5 14h7M8.5 18h4"/>',
+    ejec: '<path d="M6 16V11a6 6 0 0112 0v5l2 2H4z"/><path d="M10 20a2 2 0 004 0"/>',
+    tiempo: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+    anal: '<path d="M4 21V10M10 21V4M16 21v-8M22 21H2"/>',
+    metodo: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12l3 3 5-6"/>',
+    juego: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
+    ayuda: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1.1-1.5 2.2M12 17v.5"/>',
+    datos: '<path d="M3 7a2 2 0 012-2h4l2 2.5h8a2 2 0 012 2V18a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
+    ajustes: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>'
+  };
   function render() {
     $('modo').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.modo === st.modo); });
     var prod = st.modo === 'produccion', b = conBuffer(), nOrd = b.filter(function (r) { return r.orden > 0; }).length;
@@ -1348,15 +1378,18 @@
       return '<div class="grupo' + (act ? ' act' : '') + '">' + (g.g ? '<div class="gt">' + (g.n ? '<span class="num">' + g.n + '</span>' : '') + g.g + '</div>' : '') +
         g.items.map(function (t) {
           var ins = insignia[t[0]], nom = !prod && t[2] ? t[2] : t[1];
-          return '<button data-tab="' + t[0] + '"' + (t[0] === st.tab ? ' class="on" aria-current="page"' : '') + '><span>' + nom + '</span>' + (ins ? '<span class="bdg' + (ins[1] ? ' b-' + ins[1] : '') + '">' + ins[0] + '</span>' : '') + '</button>';
+          return '<button data-tab="' + t[0] + '"' + (t[0] === st.tab ? ' class="on" aria-current="page"' : '') + '><span class="it"><svg viewBox="0 0 24 24" aria-hidden="true">' + (ICON[t[0]] || '') + '</svg><span>' + nom + '</span></span>' + (ins ? '<span class="bdg' + (ins[1] ? ' b-' + ins[1] : '') + '">' + ins[0] + '</span>' : '') + '</button>';
         }).join('') + '</div>';
     }).join('');
     var d0 = datos(), tit = actual ? actual.items.filter(function (t) { return t[0] === st.tab; })[0] : null;
+    var CCOL = { '1': '#3b82c4', '2': '#3fa35b', '3': '#e9b824', '4': '#e98a24', '5': '#d64545' };
     $('bar').innerHTML = '<button class="menu" data-act="menu" aria-label="Abrir el menú">☰</button>' +
+      (actual && actual.n ? '<span class="cnum" style="background:' + CCOL[actual.n] + '">' + actual.n + '</span>' : '') +
       '<div class="ctx"><small>' + (actual && actual.n ? 'Componente ' + actual.n + ' · ' + actual.c : actual && actual.g ? actual.g : (prod ? 'Producción' : 'Distribución')) + '</small><b>' + (tit ? (!prod && tit[2] ? tit[2] : tit[1]) : '') + '</b></div>' +
       '<div class="pasos" title="Los cinco componentes">' + ['1', '2', '3', '4', '5'].map(function (n) { return '<span' + (actual && actual.n === n ? ' class="on"' : '') + '></span>'; }).join('') + '</div>' +
       '<span class="pill f">' + (prod ? 'Producción' : 'Distribución') + ' · ' + fecha(R.hoy) + '</span>' +
-      '<span class="pill ' + (carpeta.h ? 'ok' : d0.ejemplo ? 'av' : 'ok') + '"><i></i>' + (carpeta.h ? 'Carpeta: ' + esc(carpeta.h.name) : d0.ejemplo ? 'Datos de ejemplo' : 'Datos propios') + '</span>';
+      '<span class="pill ' + (carpeta.h ? 'ok' : d0.ejemplo ? 'av' : 'ok') + '"><i></i>' + (carpeta.h ? '<span>Carpeta:</span> ' + esc(carpeta.h.name) : d0.ejemplo ? 'Datos de ejemplo' : 'Datos propios') + '</span>' +
+      '<div class="lang" role="group" aria-label="Idioma"><button data-lang="es"' + (EN ? '' : ' class="on"') + '>ES</button><button data-lang="en"' + (EN ? ' class="on"' : '') + '>EN</button></div>';
     $('app').classList.remove('abierto');
     $('main').innerHTML = VISTAS[st.tab]();
     var r = st.sel && R.byId.get(st.sel), dw = $('drawer');
@@ -1366,6 +1399,7 @@
 
   document.addEventListener('click', function (ev) {
     var t = ev.target, el;
+    if ((el = t.closest('[data-lang]'))) { try { localStorage.setItem('pa.lang', el.dataset.lang); } catch (e) { /* sin almacenamiento */ } location.reload(); return; }
     if ((el = t.closest('[data-modo]'))) { st.modo = el.dataset.modo; st.sel = null; st.pronSel = null; st.msg = null; st.filtro = ''; guardar(); recalc(); render(); if (carpeta.h) sincronizar(); return; }
     if ((el = t.closest('[data-tab]'))) { ir(el.dataset.tab); return; }
     if ((el = t.closest('[data-act]'))) {
@@ -1443,5 +1477,6 @@
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target.id === 'jPedido') { jPedir(); return; } if (ev.key === 'Escape' && st.sel) { st.sel = null; render(); } });
 
   cargar(); recalc(); render(); restaurarCarpeta();
+  if (window.I18N) window.I18N.iniciar();
   window.FlujoLibre = { estado: st, carpeta: carpeta, resultado: function () { return R; }, usarCarpeta: function (h) { carpeta.h = h; return sincronizar(); } };
 })();

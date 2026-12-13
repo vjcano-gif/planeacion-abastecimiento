@@ -12,6 +12,14 @@ Corre completa en el navegador: los datos que se cargan no salen del computador 
 
 El menú sigue los cinco componentes del método: **1 Posicionar** (estructura y puntos de desacople), **2 Proteger** (buffers), **3 Ajustar** (pronósticos y proyección), **4 Planear** (órdenes por flujo neto) y **5 Ejecutar** (alertas). Después vienen Medir y mejorar, Aprender y Configurar.
 
+## Idiomas / Languages
+
+La interfaz está en español y en inglés. Se cambia con el botón **ES | EN** de la barra superior; la primera vez toma el idioma del navegador.
+
+The interface is available in Spanish and English. Switch with the **ES | EN** button in the top bar; on first visit it follows the browser language. Excel sheet and column names stay in Spanish, because they are the data contract.
+
+Cómo funciona: la interfaz se escribe en español (`js/app.js`) y cada texto se traduce al mostrarse con el diccionario de `js/en.js` y `js/en-extra.js`. Un texto nuevo que no esté en el diccionario simplemente aparece en español.
+
 ## Qué hace
 
 - **Buffers**: zonas roja, amarilla y verde a partir del consumo promedio diario (ADU), el lead time desacoplado (DLT) y los factores de lead time y variabilidad. Tipos reposición, mín-máx y manual. Índice de flujo.
@@ -85,6 +93,7 @@ Para actualizarla, suba los archivos modificados al mismo repositorio; todos los
 | `js/sample.js` | Datos de ejemplo |
 | `js/juego.js` | Simulador del Juego de la cadena |
 | `js/app.js` | Interfaz |
+| `js/i18n.js`, `js/en.js`, `js/en-extra.js` | Motor de idioma y diccionario en inglés |
 
 ## Alcance de esta versión
 
