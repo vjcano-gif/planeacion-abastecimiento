@@ -365,7 +365,17 @@
   }
   function claveSerie(y) { var t = 0; for (var i = 0; i < y.length; i++) t += y[i] * (i % 7 + 1); return y.length + ':' + Math.round(t); }
   function tramoPrueba(n, s) { return n < 6 ? 1 : Math.max(1, Math.min(Math.floor(n / 4), s >= 52 ? 12 : 6)); }
-  function pronosticar(y, s, H, ext) {
+  // Regresión múltiple: tendencia más variables explicativas externas
+  function regMult(y, h, X, Xf) {
+    var n = y.length, k = X.length; if (n < k + 6) return null;
+    function fila(t, src, i) { var f = [1, t]; for (var j = 0; j < k; j++) f.push(src[j][i]); return f; }
+    var M = [], t; for (t = 0; t < n; t++) M.push(fila(t, X, t));
+    var b = mco(M, y); if (!b) return null;
+    function pr(f) { var v = 0; for (var j = 0; j < f.length; j++) v += f[j] * b[j]; return v; }
+    var fit = [], fc = []; for (t = 0; t < n; t++) fit.push(pr(M[t])); for (t = 0; t < h; t++) fc.push(pr(fila(n + t, Xf, t)));
+    return { fit: fit, fc: fc, coef: b.slice(2) };
+  }
+  function pronosticar(y, s, H, ext, vx) {
     var n = y.length, res = { metodos: [], mejor: null, fc: [], fit: [], prueba: 0 };
     if (n < 2) return res;
     var h0 = Math.max(1, Math.min(Math.floor(n / 4), s >= 52 ? 12 : 6));
@@ -378,6 +388,12 @@
       var e = errores(test, clamp0(r.fc));
       res.metodos.push({ id: m.id, nombre: m.nombre, mad: e.mad, mse: e.mse, rmse: e.rmse, mape: e.mape, mpe: e.mpe, sesgo: e.sesgo });
     });
+    // Regresión múltiple: en la prueba usa los valores reales de las variables en esos periodos
+    var conVx = vx && vx.hist.length && vx.hist[0].length === n;
+    if (conVx) {
+      var rm = regMult(train, h0, vx.hist.map(function (a) { return a.slice(0, n - h0); }), vx.hist.map(function (a) { return a.slice(n - h0); }));
+      if (rm) { var em = errores(test, clamp0(rm.fc)); res.metodos.push({ id: 'regmult', nombre: 'Regresión múltiple (' + vx.nombres.join(', ') + ')', mad: em.mad, mse: em.mse, rmse: em.rmse, mape: em.mape, mpe: em.mpe, sesgo: em.sesgo }); }
+    }
     // Modelo externo (preentrenado): entra a la misma competencia con su pronóstico del tramo de prueba
     var usaExt = ext && ext.clave === claveSerie(y) && ext.test && ext.test.length >= h0 && ext.fc && ext.fc.length >= H;
     if (usaExt) {
@@ -389,8 +405,9 @@
     res.metodos.sort(function (a, b) { return a.mad - b.mad; });
     for (var i = 0; i < res.metodos.length && !res.mejor; i++) {
       if (res.metodos[i].externo) { res.mejor = res.metodos[i]; res.fc = res.externo.fc; res.fit = []; res.params = ''; break; }
-      var m = METODOS.filter(function (x) { return x.id === res.metodos[i].id; })[0];
-      var full = m.fn(y, H, s);
+      var m = METODOS.filter(function (x) { return x.id === res.metodos[i].id; })[0], full;
+      if (res.metodos[i].id === 'regmult') { full = regMult(y, H, vx.hist, vx.fut); if (full) full.params = vx.nombres.map(function (nm, j) { return nm + ' ' + (full.coef[j] >= 0 ? '+' : '−') + Math.abs(full.coef[j]).toFixed(1); }).join(', '); }
+      else full = m.fn(y, H, s);
       if (full) { res.mejor = res.metodos[i]; res.fc = clamp0(full.fc); res.fit = full.fit; res.params = full.params || ''; }
     }
     return res;
@@ -508,6 +525,8 @@
       if (!nodes.has(id) || f == null || f < 0 || (d && hoy < d) || (h && hoy > h)) return;
       if (t.indexOf('lead') >= 0 || t === 'lt') t = 'lead_time';
       var o = Object.assign({}, aj(id));
+      // Pronóstico de juicio: «adu» fija el consumo diario a criterio del planeador mientras esté vigente
+      if (t === 'adu' || t === 'adu_manual') { o.adu = f; ajustes.set(id, o); return; }
       if (o[t] === undefined) { warn.push('Ajuste con tipo desconocido: ' + x.tipo); return; }
       o[t] *= f; ajustes.set(id, o);
     });
@@ -544,7 +563,41 @@
     var libera = new Map();
     (data.liberadas || []).forEach(function (l) { var id = idOf(l.sku, l.ubicacion); libera.set(id, (libera.get(id) || 0) + num(l.cantidad, 0)); });
 
-    var dep = new Map(), out = [];
+    /* Variables explicativas para la regresión múltiple (precio, promoción, clima…): se promedian por periodo.
+       Sin sku aplican a todos los artículos; con sku, solo a ese. Los valores futuros que falten repiten el último. */
+    var vglob = {}, vitem = {}, nb = B.labels.length;
+    function cubeta(f) {
+      if (S.periodo === 'semanal') {
+        var i = minF ? dayDiff(minF, f) : -1;
+        if (i >= 0 && i < N) return { h: B.idx[i], f: -1 };
+        var k = Math.floor(dayDiff(hoy, f) / 7);
+        return { h: -1, f: k >= 0 && k < H ? k : -1 };
+      }
+      var key = f.slice(0, 7);
+      return { h: B.labels.indexOf(key), f: B.nextLabels.indexOf(key) };
+    }
+    (data.variables || []).forEach(function (x) {
+      var f = parseDate(x.fecha), nom = String(x.variable || '').trim(), v = num(x.valor, null);
+      if (!f || !nom || v == null) return;
+      var c = cubeta(f), tgt = vglob;
+      if (x.sku) { var vid = idOf(x.sku, x.ubicacion); tgt = vitem[vid] = vitem[vid] || {}; }
+      var o = tgt[nom] = tgt[nom] || { hs: new Array(nb).fill(0), hc: new Array(nb).fill(0), fs: new Array(H).fill(0), fc: new Array(H).fill(0) };
+      if (c.h >= 0) { o.hs[c.h] += v; o.hc[c.h]++; } else if (c.f >= 0) { o.fs[c.f] += v; o.fc[c.f]++; }
+    });
+    function vxDe(id) {
+      var src = Object.assign({}, vglob, vitem[id] || {}), nombres = Object.keys(src).slice(0, 4);
+      if (!nombres.length) return null;
+      var hist = [], fut = [];
+      nombres.forEach(function (nm) {
+        var o = src[nm], tot = 0, cn = 0;
+        o.hs.forEach(function (s, i) { if (o.hc[i]) { tot += s / o.hc[i]; cn++; } });
+        var med = cn ? tot / cn : 0, hh = o.hs.map(function (s, i) { return o.hc[i] ? s / o.hc[i] : med; }), ult = hh.length ? hh[hh.length - 1] : med;
+        hist.push(hh); fut.push(o.fs.map(function (s, i) { return o.fc[i] ? s / o.fc[i] : ult; }));
+      });
+      return { nombres: nombres, hist: hist, fut: fut };
+    }
+
+    var dep = new Map(), out = [], listo = {};
     order.forEach(function (n) {
       var a = n.a, r = { id: n.id, sku: a.sku, ubicacion: a.ubicacion || '', origen: a.origen || '', descripcion: a.descripcion || '',
         tipo: a.tipo || '', buffer: !!a.buffer, lt: num(a.lead_time, 0) * aj(n.id).lead_time, costo: num(a.costo, 0), aj: aj(n.id),
@@ -560,7 +613,7 @@
       r.aduPasado = w ? mean(n.serie, N - w, N) : 0;
       var y = new Array(B.labels.length).fill(0), i;
       for (i = 0; i < N; i++) if (B.idx[i] >= 0) y[B.idx[i]] += n.serie[i];
-      var fc = pronosticar(y, B.s, H, data.externos ? data.externos.get(n.id) : null);
+      var fc = pronosticar(y, B.s, H, data.externos ? data.externos.get(n.id) : null, vxDe(n.id));
       var acc = 0, dd = 0;
       for (i = 0; i < fc.fc.length && dd < W; i++) { acc += fc.fc[i]; dd += B.nextDias[i]; }
       r.aduFuturo = dd ? acc / dd : null;
@@ -571,9 +624,10 @@
         var resid = []; fc.fit.forEach(function (v, k) { if (v != null && !isNaN(v)) resid.push(y[k] - v); });
         if (resid.length >= 8) r.pron.acfRes = acf(resid, Math.min(12, Math.floor(resid.length / 3)));
       }
-      var base = r.aduPasado;
+      var base = r.aduPasado; r.aduManual = r.aj.adu != null;
       if (S.modoADU === 'futuro' && r.aduFuturo != null) base = r.aduFuturo;
       else if (S.modoADU === 'mixto' && r.aduFuturo != null) base = (r.aduPasado + r.aduFuturo) / 2;
+      if (r.aduManual) base = r.aj.adu;
       r.daf = (num(a.daf, 1) || 1) * r.aj.demanda;
       r.adu = base * r.daf * (S.escalaADU || 1);
       // Movimiento reciente: días seguidos sin demanda y ritmo de los últimos 14 días
@@ -610,9 +664,29 @@
       ped.forEach(function (p) { if (p.f <= hoy) vencida += p.q; else porDia[p.f] = (porDia[p.f] || 0) + p.q; });
 
       if (!r.buffer) {
-        var pasa = depDem + vencida + (libera.get(n.id) || 0);
+        r.demDependiente = depDem; r.orden = 0; r.familia = String(a.familia || '').trim();
+        var dest = n.parents.filter(function (p) { return p.n.a.buffer && p.n.a.origen && listo[p.n.id]; });
+        if (dest.length) {
+          /* Modelo híbrido de distribución: el origen no tiene buffer y los destinos sí. La corrida se decide
+             con el flujo neto agregado: se pide cuando lo necesario para llevar todos los destinos al tope verde
+             alcanza el pedido mínimo del origen, aunque algunos destinos estén en verde. */
+          var hb = { moq: num(a.moq, 0), total: 0, destinos: [] };
+          dest.forEach(function (p) { var x = listo[p.n.id], falta = Math.max(0, x.tog - x.flujoNeto); hb.total += falta; hb.destinos.push({ id: x.id, falta: falta, individual: x.orden }); });
+          hb.genera = hb.total > 0 && hb.total >= hb.moq;
+          dest.forEach(function (p, k) {
+            var x = listo[p.n.id], q = hb.genera ? hb.destinos[k].falta : 0;
+            if (x.multiplo > 0) q = Math.ceil(q / x.multiplo - 1e-9) * x.multiplo; else q = Math.ceil(q - 1e-9);
+            x.orden = q; x.enHibrido = true; x.hibridoEspera = !hb.genera && x.flujoNeto <= x.toy;
+          });
+          r.hibrido = hb;
+        }
+        // Pedido contra demanda: lo que piden quienes lo consumen, menos lo que ya hay y lo que viene en camino
+        var bruto = depDem + vencida + (libera.get(n.id) || 0);
+        var pasa = Math.max(0, bruto - Math.max(0, r.inventario) - r.enTransito);
+        if (pasa > 0) { var mq = num(a.moq, 0), mu = num(a.multiplo, 0); pasa = Math.max(pasa, mq); pasa = mu > 0 ? Math.ceil(pasa / mu - 1e-9) * mu : Math.ceil(pasa - 1e-9); }
+        r.requerido = bruto; r.ordenMTO = dest.length ? 0 : pasa; r.fechaReq = addDays(hoy, Math.ceil(r.lt));
         n.comps.forEach(function (c) { dep.set(c.n.id, (dep.get(c.n.id) || 0) + pasa * c.q); });
-        r.demDependiente = depDem; r.orden = 0;
+        listo[r.id] = r;
         // Alerta de lead time: artículos sin buffer pero estratégicos (tipo_buffer = LT)
         r.alertasLT = [];
         if (r.tipoBuf === 'LT') sup.forEach(function (o) {
@@ -632,6 +706,11 @@
       var rg = rangos[r.tipoItem] || {}, cMax = rg.corto != null ? rg.corto : S.ltCortoMax, mMax = rg.medio != null ? rg.medio : S.ltMedioMax;
       r.catLT = r.dlt <= cMax ? 'corto' : r.dlt <= mMax ? 'medio' : 'largo';
       r.catVar = r.cv == null ? 'media' : r.cv <= S.cvBajoMax ? 'baja' : r.cv <= S.cvMedioMax ? 'media' : 'alta';
+      // Variabilidad del suministro (columna var_suministro: A, M o B): manda la peor de las dos
+      var vs0 = String(a.var_suministro || '').trim().toUpperCase().charAt(0), ordV = { baja: 0, media: 1, alta: 2 };
+      r.varSuministro = vs0 === 'A' || vs0 === 'H' ? 'alta' : vs0 === 'M' ? 'media' : vs0 === 'B' || vs0 === 'L' ? 'baja' : null;
+      r.varDemanda = r.catVar;
+      if (r.varSuministro && ordV[r.varSuministro] > ordV[r.catVar]) r.catVar = r.varSuministro;
       // Perfil asignado a mano en la columna «perfil» (por ejemplo PLH): manda sobre el cálculo automático
       var pm = String(a.perfil || '').trim().toUpperCase();
       r.perfilManual = false;
@@ -719,6 +798,8 @@
       // Alerta de sincronización de materiales: lo que hoy le piden quienes lo consumen supera el disponible
       r.liberada = libera.get(n.id) || 0;
       r.sincro = depDem > 0 && r.inventario < depDem ? { faltante: depDem - r.inventario, requerido: depDem } : null;
+      r.familia = String(a.familia || '').trim();
+      listo[r.id] = r;
       out.push(r);
     });
 

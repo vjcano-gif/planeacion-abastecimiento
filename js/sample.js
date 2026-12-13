@@ -23,6 +23,7 @@
       var dow = new Date(f + 'T12:00:00Z').getUTCDay();
       if (dow === 0) continue;
       var nivel = o.base * (1 + (o.tend || 0) * i / N) * (1 + (o.amp || 0) * Math.cos(2 * Math.PI * (mes - (o.pico || 12)) / 12));
+      if (o.promo && o.promo.indexOf(mes) >= 0) nivel *= 1.6;
       var q = Math.round(nivel * (1 + (o.cv || 0.3) * gauss(r)) * 7 / 6);
       if (q > 0) rows.push({ fecha: f, sku: sku, ubicacion: ubic, cantidad: q });
     }
@@ -62,7 +63,7 @@
   function art(sku, desc, tipo, lt, moq, mult, ciclo, buffer, costo, ubic, origen) {
     return { sku: sku, descripcion: desc, ubicacion: ubic || '', origen: origen || '', tipo: tipo, lead_time: lt, moq: moq, multiplo: mult, ciclo_pedido: ciclo,
       buffer: buffer, tipo_buffer: '', zona_roja: '', zona_amarilla: '', zona_verde: '', factor_lt: '', factor_var: '', daf: 1, inventario: 0, costo: costo,
-      und_estiba: '', recurso: '', min_und: '', proveedor: '', perfil: '', min_exhibicion: '', tolerancia_cliente: '' };
+      und_estiba: '', recurso: '', min_und: '', proveedor: '', perfil: '', min_exhibicion: '', tolerancia_cliente: '', familia: '', var_suministro: '' };
   }
   function pon(d, sku, campos) { d.articulos.forEach(function (a) { if (a.sku === sku) Object.assign(a, campos); }); }
 
@@ -97,7 +98,7 @@
     d.historia = [].concat(
       historia(r, hoy, 'SILLA-EJ', '', { base: 28, tend: 0.25, amp: 0.15, pico: 2, cv: 0.35 }),
       historia(r, hoy, 'SILLA-OP', '', { base: 52, tend: 0.1, amp: 0.25, pico: 1, cv: 0.25 }),
-      historia(r, hoy, 'SILLA-VI', '', { base: 18, tend: -0.1, amp: 0.1, pico: 7, cv: 1.3 }),
+      historia(r, hoy, 'SILLA-VI', '', { base: 18, tend: -0.1, amp: 0.1, pico: 7, cv: 1.3, promo: [3, 9] }),
       historia(r, hoy, 'RUEDA-50', '', { base: 14, cv: 2 })
     );
     // Ejemplos de lo demás que maneja la app: mín-máx, artículo gestionado por lead time, ajuste planeado, espacio y capacidad
@@ -114,6 +115,19 @@
     d.rutas = [['SILLA-EJ', 10, 'Tapicería', 3], ['SILLA-EJ', 20, 'Ensamble', 6], ['SILLA-OP', 10, 'Tapicería', 2], ['SILLA-OP', 20, 'Ensamble', 4], ['SILLA-VI', 10, 'Tapicería', 2], ['SILLA-VI', 20, 'Ensamble', 3]]
       .map(function (x) { return { sku: x[0], secuencia: x[1], recurso: x[2], min_und: x[3], alistamiento_min: '' }; });
     d.festivos = [{ fecha: E.addDays(hoy, 4) }];
+    // Programación avanzada: horas extra, recurso alterno y familias que comparten alistamiento
+    d.recursos[0].extra_min_dia = 240; d.recursos[1].extra_min_dia = 0; d.recursos[2].extra_min_dia = 120;
+    d.recursos.push({ recurso: 'Ensamble 2', minutos_dia: 600, dias_semana: 5, alistamiento_min: 15, extra_min_dia: 0 });
+    d.rutas.forEach(function (x) { x.recurso_alterno = x.recurso === 'Ensamble' ? 'Ensamble 2' : ''; });
+    pon(d, 'SILLA-EJ', { familia: 'Sillas con espaldar' }); pon(d, 'SILLA-OP', { familia: 'Sillas con espaldar' }); pon(d, 'SILLA-VI', { familia: 'Sillas fijas' });
+    pon(d, 'PISTON-G', { var_suministro: 'A' });
+    // Variable explicativa: la silla visitante tiene promoción en marzo y septiembre
+    d.variables = [];
+    for (var mv = -36; mv <= 6; mv++) {
+      var yy = +hoy.slice(0, 4), mm = +hoy.slice(5, 7) + mv;
+      while (mm < 1) { mm += 12; yy--; } while (mm > 12) { mm -= 12; yy++; }
+      d.variables.push({ fecha: yy + '-' + String(mm).padStart(2, '0') + '-01', variable: 'promocion', sku: 'SILLA-VI', ubicacion: '', valor: mm === 3 || mm === 9 ? 1 : 0 });
+    }
     d.descuentos = [{ sku: 'PISTON-G', ubicacion: '', cantidad_desde: 5000, descuento_pct: 3 }, { sku: 'TELA-NG', ubicacion: '', cantidad_desde: 6000, descuento_pct: 2 }];
     pon(d, 'SILLA-EJ', { tolerancia_cliente: 3 }); pon(d, 'SILLA-OP', { tolerancia_cliente: 3 }); pon(d, 'SILLA-VI', { tolerancia_cliente: 5 });
     // Perfiles de buffer: lo que es «largo» para un fabricado no lo es para un importado
@@ -149,6 +163,13 @@
       });
     });
     d.historia = d.historia.concat(historia(r, hoy, 'LIC-15', cedi, { base: 4, cv: 0.7 }));
+    // Modelo híbrido: la cafetera rota rápido, no tiene buffer en el CEDI y se pide por corrida conjunta
+    d.articulos.push(art('CAF-12', 'Cafetera de 12 tazas', 'Comprado', 20, 900, 0, 0, false, 85000, cedi, ''));
+    sedes.forEach(function (s) {
+      d.articulos.push(art('CAF-12', 'Cafetera de 12 tazas', 'Trasladado', 20 + s[1], 0, 6, 0, true, 85000, s[0], cedi));
+      d.historia = d.historia.concat(historia(r, hoy, 'CAF-12', s[0], { base: 40 * s[2] * 3, amp: 0.15, pico: 12, cv: 0.3, tend: 0.1 }));
+    });
+    d.variables = [];
     d.articulos.forEach(function (a) { a.und_estiba = { 'LIC-15': 48, 'VEN-PIE': 20, 'PLA-VAP': 96, 'OLL-ARR': 36 }[a.sku]; });
     d.recursos = [];
     d.rangos = [{ tipo: 'D', lt_corto_max: 2, lt_medio_max: 3 }, { tipo: 'P', lt_corto_max: 15, lt_medio_max: 30 }];

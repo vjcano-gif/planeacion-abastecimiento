@@ -8,6 +8,10 @@ Corre completa en el navegador: los datos que se cargan no salen del computador 
 
 > DDMRP es una marca del Demand Driven Institute. Esta herramienta es independiente y no está certificada por esa entidad.
 
+## Cómo está organizada
+
+El menú sigue los cinco componentes del método: **1 Posicionar** (estructura y puntos de desacople), **2 Proteger** (buffers), **3 Ajustar** (pronósticos y proyección), **4 Planear** (órdenes por flujo neto) y **5 Ejecutar** (alertas). Después vienen Medir y mejorar, Aprender y Configurar.
+
 ## Qué hace
 
 - **Buffers**: zonas roja, amarilla y verde a partir del consumo promedio diario (ADU), el lead time desacoplado (DLT) y los factores de lead time y variabilidad. Tipos reposición, mín-máx y manual. Índice de flujo.
@@ -28,6 +32,11 @@ Corre completa en el navegador: los datos que se cargan no salen del computador 
 - **Comparación con políticas clásicas**: inventario promedio del buffer frente a mín-máx (s, S) y revisión periódica (R, S).
 - **Despacho directo o desde nodo central**, según cuánto dura el pedido mínimo.
 - **Plantillas**: mínima vacía, completa vacía o llena con ejemplo; acepta nombres de columna habituales de un ERP.
+- **Artículos sin buffer**: pedido contra demanda, neto de inventario y tránsito.
+- **Modelo híbrido de distribución**: corrida conjunta cuando el flujo neto agregado de los destinos alcanza el pedido mínimo del origen.
+- **BOM matricial**: componentes compartidos entre productos.
+- **Programación avanzada**: horas extra, recurso alterno y familias de alistamiento.
+- **Regresión múltiple** con variables externas, **pronóstico de juicio** (ADU manual) y **variabilidad del suministro**.
 - **Método**: listas de verificación de posicionamiento, de las pruebas de un buffer estratégico y de DDS&OP.
 - **Posicionamiento**: efecto de poner un buffer nuevo sobre el lead time desacoplado.
 - **Producción**: lista de materiales, puntos de desacople y demanda de componentes a partir de las órdenes de sus padres.
@@ -80,8 +89,8 @@ Para actualizarla, suba los archivos modificados al mismo repositorio; todos los
 ## Alcance de esta versión
 
 - Los artículos sin buffer no se planean: su demanda se traslada a sus componentes.
-- La programación no maneja horas extra, solapes entre operaciones, recursos alternos ni secuencias que minimicen alistamientos.
-- No incluye regresión múltiple con variables externas.
+- La programación no solapa operaciones ni parte lotes, y no busca la secuencia óptima: aplica reglas simples.
+- Los pasos de DDS&OP están como lista de verificación y como proyecciones; las reuniones y decisiones son de la empresa.
 
 ## Componentes externos
 

@@ -7,25 +7,30 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <span class="logo"><i></i><i></i><i></i></span>
-    <div>
-      <strong>Planeación de Abastecimiento</strong>
-      <small>Planeación por demanda, basada en la metodología DDMRP</small>
+<div class="app" id="app">
+  <aside class="side" id="side">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>
+      <div>
+        <strong>Planeación de Abastecimiento</strong>
+        <small>Posicionar · Proteger · Halar</small>
+      </div>
     </div>
+    <div class="modo" id="modo" role="group" aria-label="Enfoque">
+      <button data-modo="produccion">Producción</button>
+      <button data-modo="distribucion">Distribución</button>
+    </div>
+    <nav class="nav" id="tabs" aria-label="Secciones"></nav>
+    <p class="side-pie">Sus datos se procesan en este navegador y no se envían a ningún servidor.</p>
+  </aside>
+  <div class="velo" data-act="menu"></div>
+  <div class="cont">
+    <header class="bar" id="bar"></header>
+    <main id="main"></main>
+    <footer class="pie">Herramienta libre basada en la metodología DDMRP. No está certificada por el Demand Driven Institute.</footer>
   </div>
-  <div class="modo" id="modo" role="group" aria-label="Enfoque">
-    <button data-modo="produccion">Producción</button>
-    <button data-modo="distribucion">Distribución</button>
-  </div>
-</header>
-<nav class="tabs" id="tabs"></nav>
-<main id="main"></main>
+</div>
 <aside class="drawer" id="drawer" hidden></aside>
-<footer class="pie">
-  Sus datos se procesan en este navegador y no se envían a ningún servidor. Herramienta libre, sin certificación del Demand Driven Institute.
-</footer>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/sample.js"></script>

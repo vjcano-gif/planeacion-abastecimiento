@@ -174,11 +174,19 @@
     var vInv = 0, vObj = 0;
     b.forEach(function (r) { vInv += r.inventario * r.costo; vObj += r.objetivo * r.costo; });
     var top = b.slice().sort(function (x, y) { return x.prioridad - y.prioridad; }).slice(0, 8);
-    var h = '<h2>Resumen · ' + (st.modo === 'produccion' ? 'Producción' : 'Distribución') + '</h2>' +
-      '<p class="sub">Estado al ' + fecha(R.hoy) + (datos().ejemplo ? '. Está viendo datos de ejemplo ficticios; cargue los suyos en la pestaña Datos.' : '.') + '</p>';
+    var prodR = st.modo === 'produccion', nAj = R.items.filter(function (r) { return r.aj && (r.aj.demanda !== 1 || r.aj.roja !== 1 || r.aj.amarilla !== 1 || r.aj.verde !== 1 || r.aj.lead_time !== 1 || r.aj.adu != null); }).length;
+    var nADU = b.filter(function (r) { return r.cambioADU != null && Math.abs(r.cambioADU) >= R.settings.alertaADU; }).length;
+    var nAl = b.filter(function (r) { return r.colorEjec === 'rojo' || r.colorEjec === 'oscuro' || r.colorProy === 'oscuro'; }).length;
+    var h = '<h2>' + (prodR ? 'Producción' : 'Distribución') + ': el día de hoy</h2>' +
+      '<p class="sub">Estado al ' + fecha(R.hoy) + (datos().ejemplo ? '. Está viendo datos de ejemplo ficticios; cargue los suyos en Datos.' : '.') + ' El recorrido sigue los cinco componentes del método: posicionar, proteger y halar.</p>';
+    h += '<div class="hero">' + [
+      ['estr', '1', 'Posicionar', '¿Dónde van los puntos de desacople?', f0(b.length), 'buffers en ' + f0(R.items.length) + ' artículos', '#3b82c4'],
+      ['buffers', '2', 'Proteger', '¿De qué tamaño es cada buffer?', '$ ' + f0(vObj), 'inventario promedio objetivo', '#3fa35b'],
+      ['pron', '3', 'Ajustar', '¿Qué cambió en la demanda?', f0(nADU), 'con cambio fuerte del ADU · ' + nAj + ' con ajuste planeado', '#e9b824'],
+      ['plan', '4', 'Planear', '¿Qué hay que pedir hoy?', f0(ord.length), 'órdenes sugeridas por flujo neto', '#e98a24'],
+      ['ejec', '5', 'Ejecutar', '¿Qué orden abierta hay que acelerar?', f0(nAl), 'buffers con alerta de inventario', '#d64545']
+    ].map(function (p) { return '<button class="paso" data-tab="' + p[0] + '" style="--c:' + p[6] + '"><div class="n">Componente ' + p[1] + '</div><div class="t">' + p[2] + '</div><div class="q">' + p[3] + '</div><div class="v">' + p[4] + '</div><div class="d">' + p[5] + '</div></button>'; }).join('') + '</div>';
     h += '<div class="kpis">' +
-      '<div class="kpi"><b>' + f0(b.length) + '</b><span>artículos con buffer, de ' + f0(R.items.length) + '</span></div>' +
-      '<div class="kpi"><b>' + f0(ord.length) + '</b><span>órdenes sugeridas hoy</span></div>' +
       '<div class="kpi"><b>$ ' + f0(vInv) + '</b><span>inventario disponible valorizado</span></div>' +
       '<div class="kpi"><b>$ ' + f0(vObj) + '</b><span>inventario promedio objetivo (rojo + verde/2)</span></div></div>';
     h += '<div class="grid2"><div class="card"><h3>Planeación: color del flujo neto</h3>' + dist(b, 'colorPlan') + '</div>' +
@@ -269,7 +277,7 @@
         '<div class="card tw"><table><tr><th>Artículo</th><th>Cantidad</th><th>Aprobada</th><th>Fecha requerida</th><th>Acción</th></tr>' +
         ab.map(function (o) { return '<tr><td><b>' + esc(o.sku) + '</b>' + (o.ubicacion ? ' · ' + esc(o.ubicacion) : '') + '<small>' + esc(o.descripcion) + '</small></td><td>' + f0(o.cantidad) + '</td><td>' + fecha(o.creada) + '</td><td>' + fecha(o.fechaReq) + '</td><td><button class="btn" data-act="cerrarOrden" data-oid="' + esc(o.oid) + '">Cerrar</button></td></tr>'; }).join('') + '</table></div>';
     }
-    h += vArmado() + vDescuentos() + vSecuencia();
+    h += vHibrido() + vContraDemanda() + vArmado() + vDescuentos() + vSecuencia();
     if (R.asignaciones.length) {
       h += '<h2>Asignación priorizada</h2><p class="sub">El inventario del origen no alcanza para todas las órdenes de sus destinos. Se reparte de modo que todos queden con la misma prioridad de flujo neto, en lugar de atender por orden de llegada.</p>';
       R.asignaciones.forEach(function (a) {
@@ -516,19 +524,20 @@
       (prod ? 'Lista de materiales con los puntos de desacople. El lead time desacoplado (DLT) de un artículo es su lead time más la ruta más larga de componentes sin buffer; un componente con buffer corta la acumulación.'
         : 'Cada origen abastece a sus destinos. El buffer del destino usa como lead time el tiempo de traslado; el del origen, el lead time del proveedor y la demanda sumada de sus destinos.') + '</p>' +
       '<div class="card"><ul class="arbol">' + raices.slice(0, 200).map(function (r) { return nodo(r, null, 0); }).join('') + '</ul>' +
-      '<div class="leyenda"><span><i class="bf" style="width:10px;height:12px"></i>Con buffer</span><span><i class="nb" style="width:10px;height:12px"></i>Sin buffer</span></div></div>' + pos;
+      '<div class="leyenda"><span><i class="bf" style="width:10px;height:12px"></i>Con buffer</span><span><i class="nb" style="width:10px;height:12px"></i>Sin buffer</span></div></div>' + (prod ? vMatriz() : '') + pos;
   }
 
   var COLS = {
-    Articulos: [['sku', 'Código del artículo (obligatorio)'], ['descripcion', 'Nombre'], ['ubicacion', 'Bodega o sede; déjela vacía si solo hay una'], ['origen', 'Distribución: ubicación que abastece a esta'], ['tipo', 'Comprado, Fabricado o Trasladado (informativo)'], ['lead_time', 'Días de compra, fabricación o traslado'], ['moq', 'Pedido mínimo'], ['multiplo', 'Múltiplo de pedido'], ['ciclo_pedido', 'Días entre pedidos impuestos'], ['buffer', 'S si lleva buffer, N si no'], ['tipo_buffer', 'Vacío = reposición normal; MM = mín-máx (sin zona amarilla); RO = zonas manuales; LT = sin buffer pero vigilado por lead time'], ['zona_roja', 'Solo RO: valor manual de la zona roja'], ['zona_amarilla', 'Solo RO: valor manual de la zona amarilla'], ['zona_verde', 'Solo RO: valor manual de la zona verde'],['factor_lt', 'Opcional: reemplaza el factor de lead time automático'], ['factor_var', 'Opcional: reemplaza el factor de variabilidad automático'], ['daf', 'Factor de ajuste de demanda (1 = sin ajuste)'], ['inventario', 'Disponible hoy'], ['costo', 'Costo unitario'], ['und_estiba', 'Opcional: unidades por estiba, para proyectar espacio'], ['recurso', 'Opcional: recurso crítico que lo fabrica'], ['min_und', 'Opcional: minutos de ese recurso por unidad'], ['proveedor', 'Opcional: proveedor, para armar pedidos con mínimo de compra'], ['perfil', 'Opcional: perfil de buffer asignado a mano, por ejemplo PLH. Vacío = se calcula solo'], ['min_exhibicion', 'Opcional (retail): unidades mínimas de exhibición; la zona roja no baja de ahí y las zonas quedan en enteros'], ['tolerancia_cliente', 'Opcional: días que el cliente está dispuesto a esperar']],
-    Rutas: [['sku', 'Código del artículo fabricado'], ['secuencia', 'Orden de la operación: 10, 20, 30…'], ['recurso', 'Recurso donde se hace'], ['min_und', 'Minutos por unidad'], ['alistamiento_min', 'Opcional: minutos de alistamiento; vacío = el del recurso']],
+    Articulos: [['sku', 'Código del artículo (obligatorio)'], ['descripcion', 'Nombre'], ['ubicacion', 'Bodega o sede; déjela vacía si solo hay una'], ['origen', 'Distribución: ubicación que abastece a esta'], ['tipo', 'Comprado, Fabricado o Trasladado (informativo)'], ['lead_time', 'Días de compra, fabricación o traslado'], ['moq', 'Pedido mínimo'], ['multiplo', 'Múltiplo de pedido'], ['ciclo_pedido', 'Días entre pedidos impuestos'], ['buffer', 'S si lleva buffer, N si no'], ['tipo_buffer', 'Vacío = reposición normal; MM = mín-máx (sin zona amarilla); RO = zonas manuales; LT = sin buffer pero vigilado por lead time'], ['zona_roja', 'Solo RO: valor manual de la zona roja'], ['zona_amarilla', 'Solo RO: valor manual de la zona amarilla'], ['zona_verde', 'Solo RO: valor manual de la zona verde'],['factor_lt', 'Opcional: reemplaza el factor de lead time automático'], ['factor_var', 'Opcional: reemplaza el factor de variabilidad automático'], ['daf', 'Factor de ajuste de demanda (1 = sin ajuste)'], ['inventario', 'Disponible hoy'], ['costo', 'Costo unitario'], ['und_estiba', 'Opcional: unidades por estiba, para proyectar espacio'], ['recurso', 'Opcional: recurso crítico que lo fabrica'], ['min_und', 'Opcional: minutos de ese recurso por unidad'], ['proveedor', 'Opcional: proveedor, para armar pedidos con mínimo de compra'], ['perfil', 'Opcional: perfil de buffer asignado a mano, por ejemplo PLH. Vacío = se calcula solo'], ['min_exhibicion', 'Opcional (retail): unidades mínimas de exhibición; la zona roja no baja de ahí y las zonas quedan en enteros'], ['tolerancia_cliente', 'Opcional: días que el cliente está dispuesto a esperar'], ['var_suministro', 'Opcional: variabilidad del proveedor o de la planta: A alta, M media, B baja. Manda la peor entre esta y la de la demanda'], ['familia', 'Opcional: familia de alistamiento; dos órdenes seguidas de la misma familia no repiten alistamiento']],
+    Rutas: [['sku', 'Código del artículo fabricado'], ['secuencia', 'Orden de la operación: 10, 20, 30…'], ['recurso', 'Recurso donde se hace'], ['min_und', 'Minutos por unidad'], ['alistamiento_min', 'Opcional: minutos de alistamiento; vacío = el del recurso'], ['recurso_alterno', 'Opcional: otro recurso que puede hacer la operación; se usa el que termine antes']],
+    Variables: [['fecha', 'Cualquier día del periodo (mes o semana)'], ['variable', 'Nombre: precio, promocion, temperatura…'], ['sku', 'Vacío = aplica a todos los artículos'], ['ubicacion', 'Ubicación, si aplica'], ['valor', 'Valor de la variable en ese periodo; incluya también los periodos futuros que conozca']],
     Festivos: [['fecha', 'Día no laborable']],
     Descuentos: [['sku', 'Código'], ['ubicacion', 'Ubicación, si aplica'], ['cantidad_desde', 'Cantidad del pedido desde la que aplica'], ['descuento_pct', 'Descuento en porcentaje']],
     Rangos: [['tipo', 'Tipo de artículo: M fabricado, P comprado, D distribuido, I intermedio'], ['lt_corto_max', 'Hasta cuántos días el lead time es corto para ese tipo'], ['lt_medio_max', 'Hasta cuántos días es medio; por encima es largo']],
     Perfiles: [['perfil', 'Código de tres letras: tipo (M, P, D, I) + lead time (L largo, M medio, S corto) + variabilidad (H alta, M media, L baja)'], ['factor_lt', 'Factor de lead time para ese perfil'], ['factor_var', 'Factor de variabilidad para ese perfil']],
     Proveedores: [['proveedor', 'Nombre del proveedor'], ['minimo_valor', 'Valor mínimo de un pedido (condición comercial)'], ['minimo_estibas', 'Estibas para llenar el camión o contenedor (flete gratis o completo)']],
-    Ajustes: [['sku', 'Código'], ['ubicacion', 'Ubicación, si aplica'], ['tipo', 'demanda, verde, amarilla, roja o lead_time'], ['factor', 'Multiplicador: 1,3 sube 30 %; 0,8 baja 20 %'], ['desde', 'Fecha desde la que aplica (vacía = siempre)'], ['hasta', 'Fecha hasta la que aplica (vacía = sin fin)']],
-    Recursos: [['recurso', 'Nombre del recurso crítico'], ['minutos_dia', 'Minutos disponibles por día laborable'], ['dias_semana', 'Días que trabaja por semana: 5, 6 o 7 (vacío = 7)'], ['alistamiento_min', 'Minutos de alistamiento por orden']],
+    Ajustes: [['sku', 'Código'], ['ubicacion', 'Ubicación, si aplica'], ['tipo', 'demanda, verde, amarilla, roja, lead_time o adu (pronóstico de juicio: fija el ADU al valor de «factor»)'], ['factor', 'Multiplicador: 1,3 sube 30 %; 0,8 baja 20 %. Con tipo adu, es el ADU en unidades por día'], ['desde', 'Fecha desde la que aplica (vacía = siempre)'], ['hasta', 'Fecha hasta la que aplica (vacía = sin fin)']],
+    Recursos: [['recurso', 'Nombre del recurso crítico'], ['minutos_dia', 'Minutos disponibles por día laborable'], ['dias_semana', 'Días que trabaja por semana: 5, 6 o 7 (vacío = 7)'], ['alistamiento_min', 'Minutos de alistamiento por orden'], ['extra_min_dia', 'Opcional: minutos de horas extra disponibles por día']],
     Estructura: [['padre', 'Código del artículo que consume'], ['componente', 'Código del componente'], ['cantidad', 'Cantidad por unidad del padre']],
     Historia: [['fecha', 'Fecha de la venta o consumo'], ['sku', 'Código'], ['ubicacion', 'Ubicación, si aplica'], ['cantidad', 'Unidades']],
     Pedidos: [['sku', 'Código'], ['ubicacion', 'Ubicación, si aplica'], ['fecha', 'Fecha de entrega prometida'], ['cantidad', 'Unidades pendientes']],
@@ -607,7 +616,10 @@
       '<h3>15. Descuentos y llenado de camión</h3><p>Con la hoja Descuentos se compara el ahorro de subir al siguiente escalón de precio con el costo de mantener las unidades adicionales. Con <code>minimo_estibas</code> en la hoja Proveedores, el pedido se completa con estibas enteras del artículo de menor prioridad, sin pasar ninguno del tope verde.</p>' +
       '<h3>16. Retail</h3><p>Con <code>min_exhibicion</code> la zona roja no baja del mínimo de exhibición y las zonas quedan en unidades enteras: roja y verde se redondean hacia arriba y la amarilla al entero más cercano. El libro deja la regla exacta a cada empresa; esta es una regla razonable que usted puede discutir. La pestaña Analítica separa los artículos que se aceleran de los que dejaron de venderse.</p>' +
       '<h3>17. Clasificación y políticas clásicas</h3><p>La pestaña Analítica clasifica cada artículo por volumen (ABC), variabilidad diaria (XYZ) y frecuencia de movimiento (FSN), y de ahí saca un grupo de prioridad con su nivel de servicio. Con ese nivel calcula lo que pedirían un mín-máx <code>(s, S)</code> y una revisión periódica <code>(R, S)</code>, para comparar su inventario promedio con el del buffer. En distribución, el índice de flujo indica además qué artículos son candidatos a despacho directo.</p>' +
-      '<h3>Alcance de esta versión</h3><p>Los artículos sin buffer no se planean aquí: su demanda se traslada a sus componentes. La programación no maneja horas extra, solapes entre operaciones, recursos alternos ni secuencias que minimicen alistamientos. La regresión múltiple con variables externas (precio, clima, promociones) no está incluida porque exige cargar esas variables.</p>' +
+      '<h3>18. Artículos sin buffer y modelo híbrido</h3><p>Un artículo sin buffer se pide contra la demanda: lo que hoy le exigen quienes lo consumen, menos su disponible y su tránsito; solo esa orden neta baja a sus componentes. En distribución, si el origen no tiene buffer y los destinos sí, la corrida se decide con el flujo neto agregado: se lanza cuando lo que falta para llevar todos los destinos al tope verde alcanza el pedido mínimo del origen.</p>' +
+      '<h3>19. Variabilidad del suministro, pronóstico de juicio y regresión múltiple</h3><p>La columna <code>var_suministro</code> (A, M o B) hace que mande la peor entre la variabilidad de la demanda y la del proveedor. Un ajuste de tipo <code>adu</code> fija el consumo diario a criterio del planeador mientras esté vigente. Con la hoja Variables (precio, promoción, clima) entra a la competencia una regresión múltiple; en el tramo de prueba usa los valores reales de esas variables.</p>' +
+      '<h3>20. Programación avanzada</h3><p>Opcionalmente usa las horas extra de cada recurso, elige el recurso alterno de una operación cuando termina antes, no repite alistamiento entre órdenes seguidas de la misma familia, y puede agrupar por familia dentro del mismo color de prioridad.</p>' +
+      '<h3>Alcance de esta versión</h3><p>La programación no solapa operaciones ni parte lotes, y no busca la secuencia óptima: aplica reglas simples. Los pasos de DDS&OP están como lista de verificación y como proyecciones; las reuniones y decisiones son de la empresa.</p>' +
       '<p class="nota">DDMRP es una marca del Demand Driven Institute. Esta herramienta es independiente y no está certificada por esa entidad.</p></div></div>';
   }
 
@@ -671,9 +683,10 @@
         buffer: ['s', 'si', '1', 'x', 'true', 'y', 'yes'].indexOf(b) >= 0, factor_lt: a.factor_lt, factor_var: a.factor_var,
         daf: E.num(a.daf, 1), inventario: E.num(a.inventario, 0), costo: E.num(a.costo, 0),
         tipo_buffer: txt(a.tipo_buffer).toUpperCase(), zona_roja: a.zona_roja, zona_amarilla: a.zona_amarilla, zona_verde: a.zona_verde,
-        und_estiba: a.und_estiba, recurso: txt(a.recurso), min_und: a.min_und, proveedor: txt(a.proveedor), perfil: txt(a.perfil).toUpperCase(), min_exhibicion: a.min_exhibicion, tolerancia_cliente: a.tolerancia_cliente };
+        und_estiba: a.und_estiba, recurso: txt(a.recurso), min_und: a.min_und, proveedor: txt(a.proveedor), perfil: txt(a.perfil).toUpperCase(), min_exhibicion: a.min_exhibicion, tolerancia_cliente: a.tolerancia_cliente, var_suministro: txt(a.var_suministro), familia: txt(a.familia) };
     });
-    d.rutas = (hojas.rutas || []).filter(function (x) { return txt(x.sku) && txt(x.recurso); }).map(function (x) { return { sku: txt(x.sku), secuencia: E.num(x.secuencia, 0), recurso: txt(x.recurso), min_und: E.num(x.min_und, 0), alistamiento_min: x.alistamiento_min }; });
+    d.rutas = (hojas.rutas || []).filter(function (x) { return txt(x.sku) && txt(x.recurso); }).map(function (x) { return { sku: txt(x.sku), secuencia: E.num(x.secuencia, 0), recurso: txt(x.recurso), min_und: E.num(x.min_und, 0), alistamiento_min: x.alistamiento_min, recurso_alterno: txt(x.recurso_alterno) }; });
+    d.variables = (hojas.variables || []).map(function (x) { return { fecha: E.parseDate(x.fecha), variable: txt(x.variable), sku: txt(x.sku), ubicacion: txt(x.ubicacion), valor: E.num(x.valor, null) }; }).filter(function (x) { return x.fecha && x.variable && x.valor != null; });
     d.festivos = (hojas.festivos || []).map(function (x) { return { fecha: E.parseDate(x.fecha) }; }).filter(function (x) { return x.fecha; });
     d.descuentos = (hojas.descuentos || []).filter(function (x) { return txt(x.sku); }).map(function (x) { return { sku: txt(x.sku), ubicacion: txt(x.ubicacion), cantidad_desde: E.num(x.cantidad_desde, 0), descuento_pct: E.num(x.descuento_pct, 0) }; });
     d.rangos = (hojas.rangos || []).filter(function (x) { return txt(x.tipo); }).map(function (x) { return { tipo: txt(x.tipo), lt_corto_max: E.num(x.lt_corto_max, null), lt_medio_max: E.num(x.lt_medio_max, null) }; });
@@ -682,7 +695,7 @@
     d.ajustes = (hojas.ajustes || []).filter(function (x) { return txt(x.sku) && txt(x.tipo); }).map(function (x) {
       return { sku: txt(x.sku), ubicacion: txt(x.ubicacion), tipo: norm(txt(x.tipo)), factor: E.num(x.factor, 1), desde: E.parseDate(x.desde) || '', hasta: E.parseDate(x.hasta) || '' };
     });
-    d.recursos = (hojas.recursos || []).filter(function (x) { return txt(x.recurso); }).map(function (x) { return { recurso: txt(x.recurso), minutos_dia: E.num(x.minutos_dia, 0), dias_semana: x.dias_semana, alistamiento_min: x.alistamiento_min }; });
+    d.recursos = (hojas.recursos || []).filter(function (x) { return txt(x.recurso); }).map(function (x) { return { recurso: txt(x.recurso), minutos_dia: E.num(x.minutos_dia, 0), dias_semana: x.dias_semana, alistamiento_min: x.alistamiento_min, extra_min_dia: E.num(x.extra_min_dia, 0) }; });
     if (st.modo === 'produccion') d.estructura = (hojas.estructura || []).filter(function (e) { return txt(e.padre) && txt(e.componente); }).map(function (e) { return { padre: txt(e.padre), componente: txt(e.componente), cantidad: E.num(e.cantidad, 1) }; });
     function mov(rows, nombreHoja) {
       var malas = 0, out = [];
@@ -731,7 +744,7 @@
   function plantillaVacia(completa) {
     if (!window.XLSX) { st.msg = { t: 'err', h: 'No se pudo cargar el generador de Excel. Revise la conexión a internet y recargue la página.' }; render(); return; }
     var X = window.XLSX, wb = X.utils.book_new(), prod = st.modo === 'produccion', leame = [['Hoja', 'Columna', 'Qué va ahí']];
-    var orden = ['Articulos', 'Estructura', 'Historia', 'Pedidos', 'Suministro'].concat(completa ? ['Ajustes', 'Proveedores', 'Descuentos', 'Rangos', 'Perfiles', 'Recursos', 'Rutas', 'Festivos'] : []);
+    var orden = ['Articulos', 'Estructura', 'Historia', 'Pedidos', 'Suministro'].concat(completa ? ['Ajustes', 'Proveedores', 'Descuentos', 'Rangos', 'Perfiles', 'Variables', 'Recursos', 'Rutas', 'Festivos'] : []);
     var basicas = ['sku', 'descripcion', 'ubicacion', 'origen', 'tipo', 'lead_time', 'moq', 'multiplo', 'ciclo_pedido', 'buffer', 'inventario', 'costo'];
     orden.forEach(function (h) {
       if (!prod && ['Estructura', 'Recursos', 'Rutas', 'Festivos'].indexOf(h) >= 0) return;
@@ -754,10 +767,11 @@
     hoja('Ajustes', d.ajustes || [], ['sku', 'ubicacion', 'tipo', 'factor', 'desde', 'hasta']);
     hoja('Proveedores', d.proveedores || [], ['proveedor', 'minimo_valor', 'minimo_estibas']);
     hoja('Descuentos', d.descuentos || [], ['sku', 'ubicacion', 'cantidad_desde', 'descuento_pct']);
-    if (st.modo === 'produccion') { hoja('Rutas', d.rutas || [], ['sku', 'secuencia', 'recurso', 'min_und', 'alistamiento_min']); hoja('Festivos', d.festivos || [], ['fecha']); }
+    if (st.modo === 'produccion') { hoja('Rutas', d.rutas || [], ['sku', 'secuencia', 'recurso', 'min_und', 'alistamiento_min', 'recurso_alterno']); hoja('Festivos', d.festivos || [], ['fecha']); }
+    hoja('Variables', d.variables || [], ['fecha', 'variable', 'sku', 'ubicacion', 'valor']);
     hoja('Rangos', d.rangos || [], ['tipo', 'lt_corto_max', 'lt_medio_max']);
     hoja('Perfiles', d.perfiles || [], ['perfil', 'factor_lt', 'factor_var']);
-    if (st.modo === 'produccion') hoja('Recursos', d.recursos || [], ['recurso', 'minutos_dia', 'dias_semana', 'alistamiento_min']);
+    if (st.modo === 'produccion') hoja('Recursos', d.recursos || [], ['recurso', 'minutos_dia', 'dias_semana', 'alistamiento_min', 'extra_min_dia']);
     return wb;
   }
 
@@ -989,17 +1003,19 @@
   function opsDe(r) {
     var d = datos(), setup = {}, ops = [];
     (d.recursos || []).forEach(function (x) { setup[x.recurso] = E.num(x.alistamiento_min, 0); });
-    (d.rutas || []).forEach(function (x) { if (String(x.sku) === r.sku) ops.push({ sec: E.num(x.secuencia, 0), recurso: x.recurso, min: E.num(x.min_und, 0), setup: E.num(x.alistamiento_min, null) }); });
-    if (!ops.length && r.recurso && r.minUnd) ops.push({ sec: 10, recurso: r.recurso, min: r.minUnd, setup: null });
+    (d.rutas || []).forEach(function (x) { if (String(x.sku) === r.sku) ops.push({ sec: E.num(x.secuencia, 0), recurso: x.recurso, alterno: x.recurso_alterno || '', min: E.num(x.min_und, 0), setupFijo: E.num(x.alistamiento_min, null) }); });
+    if (!ops.length && r.recurso && r.minUnd) ops.push({ sec: 10, recurso: r.recurso, alterno: '', min: r.minUnd, setupFijo: null });
     ops.sort(function (a, b) { return a.sec - b.sec; });
-    ops.forEach(function (o) { if (o.setup == null) o.setup = setup[o.recurso] || 0; });
+    ops.forEach(function (o) { o.setupDe = function (rec) { return o.setupFijo != null ? o.setupFijo : (setup[rec] || 0); }; o.setup = o.setupDe(o.recurso); });
     return ops;
   }
-  /* Programación finita hacia adelante: las órdenes entran por prioridad de buffer; cada operación empieza
-     cuando terminó la anterior de la misma orden y el recurso está libre. Respeta días laborables y festivos. */
+  /* Programación finita hacia adelante. Las órdenes entran por el color y la prioridad del buffer; cada operación
+     empieza cuando terminó la anterior y el recurso está libre. Respeta días laborables y festivos, puede usar horas
+     extra, elige el recurso alterno si termina antes y no repite alistamiento entre órdenes de la misma familia. */
+  var ORDCOL = { oscuro: 0, rojo: 1, amarillo: 2, verde: 3, azul: 4, gris: 5 };
   function programar() {
-    var d = datos(), rec = {}, fest = {}, ab = carpeta.h ? abiertas() : [], ordenes = [];
-    (d.recursos || []).forEach(function (x) { rec[x.recurso] = { cap: E.num(x.minutos_dia, 0), dias: E.num(x.dias_semana, 7) || 7, d: 0, f: 0, filas: [], carga: 0 }; });
+    var d = datos(), rec = {}, fest = {}, ab = carpeta.h ? abiertas() : [], ordenes = [], extra = !!st.horasExtra, porFam = st.secuencia === 'familia';
+    (d.recursos || []).forEach(function (x) { var base = E.num(x.minutos_dia, 0), ex = E.num(x.extra_min_dia, 0); rec[x.recurso] = { cap: base + (extra ? ex : 0), base: base, extraDisp: ex, dias: E.num(x.dias_semana, 7) || 7, d: 0, f: 0, filas: [], carga: 0, fam: null, ahorro: 0 }; });
     (d.festivos || []).forEach(function (x) { if (x.fecha) fest[x.fecha] = 1; });
     function laborable(rc, dia) {
       var iso = E.addDays(R.hoy, dia), dow = new Date(iso + 'T12:00:00Z').getUTCDay();
@@ -1008,34 +1024,45 @@
       if (rc.dias === 6 && dow === 0) return false;
       return true;
     }
+    // Calcula cuándo terminaría una carga en un recurso, sin modificarlo
+    function probar(rc, listo, min) {
+      var dia = rc.d, fr = rc.f, guard = 0;
+      if (listo.d > dia || (listo.d === dia && listo.f > fr)) { dia = listo.d; fr = listo.f; }
+      while (!laborable(rc, dia) && guard++ < 400) { dia++; fr = 0; }
+      var ini = dia, falta = min;
+      while (falta > 1e-9 && guard++ < 6000) {
+        if (!laborable(rc, dia)) { dia++; fr = 0; continue; }
+        var disp = (1 - fr) * rc.cap;
+        if (falta <= disp + 1e-9) { fr += falta / rc.cap; falta = 0; } else { falta -= disp; dia++; fr = 0; }
+      }
+      var fin = fr <= 1e-9 && dia > ini ? dia - 1 : dia;
+      if (fr >= 1 - 1e-9) { dia++; fr = 0; }
+      return { ini: ini, fin: fin, d: dia, f: fr };
+    }
     conBuffer().forEach(function (r) {
       var ops = opsDe(r); if (!ops.length) return;
       if (r.orden > 0) ordenes.push({ r: r, q: r.orden, tipo: 'Sugerida', req: r.fechaReq, ops: ops });
       ab.forEach(function (o) { if (o.sku === r.sku && (o.ubicacion || '') === r.ubicacion) ordenes.push({ r: r, q: o.cantidad, tipo: 'Aprobada', req: o.fechaReq, ops: ops }); });
     });
-    ordenes.sort(function (a, b) { return a.r.prioridad - b.r.prioridad; });
+    ordenes.sort(function (a, b) {
+      if (porFam) { var c = ORDCOL[a.r.colorPlan] - ORDCOL[b.r.colorPlan]; if (c) return c; if (a.r.familia !== b.r.familia) return a.r.familia < b.r.familia ? -1 : 1; }
+      return a.r.prioridad - b.r.prioridad;
+    });
     ordenes.forEach(function (o, k) {
-      var listo = { d: 0, f: 0 }; o.n = k + 1; o.ok = true;
+      var listo = { d: 0, f: 0 }; o.n = k + 1; o.ok = true; o.ruta = [];
       o.ops.forEach(function (op) {
-        var rc = rec[op.recurso];
-        if (!rc) rc = rec[op.recurso] = { cap: 0, dias: 7, d: 0, f: 0, filas: [], carga: 0 };
-        var min = op.setup + o.q * op.min;
-        rc.carga += min;
-        if (!rc.cap) { o.ok = false; rc.filas.push({ o: o, op: op, min: min }); return; }
-        var dia = rc.d, fr = rc.f, guard = 0;
-        if (listo.d > dia || (listo.d === dia && listo.f > fr)) { dia = listo.d; fr = listo.f; }
-        while (!laborable(rc, dia) && guard++ < 400) { dia++; fr = 0; }
-        var ini = dia, falta = min;
-        while (falta > 1e-9 && guard++ < 4000) {
-          if (!laborable(rc, dia)) { dia++; fr = 0; continue; }
-          var disp = (1 - fr) * rc.cap;
-          if (falta <= disp + 1e-9) { fr += falta / rc.cap; falta = 0; } else { falta -= disp; dia++; fr = 0; }
-        }
-        var fin = fr <= 1e-9 && dia > ini ? dia - 1 : dia;
-        if (fr >= 1 - 1e-9) { dia++; fr = 0; }
-        rc.d = dia; rc.f = fr; listo = { d: dia, f: fr };
-        o.fin = fin;
-        rc.filas.push({ o: o, op: op, min: min, ini: ini, fin: fin });
+        var cands = [op.recurso].concat(op.alterno ? [op.alterno] : []).map(function (nm) {
+          var rc = rec[nm] = rec[nm] || { cap: 0, base: 0, extraDisp: 0, dias: 7, d: 0, f: 0, filas: [], carga: 0, fam: null, ahorro: 0 };
+          var mismo = o.r.familia && rc.fam === o.r.familia, su = mismo ? 0 : op.setupDe(nm);
+          return { nm: nm, rc: rc, su: su, ahorro: mismo ? op.setupDe(nm) : 0, min: su + o.q * op.min, t: null };
+        });
+        cands.forEach(function (c) { if (c.rc.cap) c.t = probar(c.rc, listo, c.min); });
+        var el = cands.filter(function (c) { return c.t; }).sort(function (a, b) { return a.t.d - b.t.d || a.t.f - b.t.f; })[0];
+        if (!el) { o.ok = false; cands[0].rc.carga += cands[0].min; cands[0].rc.filas.push({ o: o, op: op, min: cands[0].min, su: cands[0].su }); o.ruta.push(cands[0].nm); return; }
+        el.rc.d = el.t.d; el.rc.f = el.t.f; el.rc.fam = o.r.familia || null; el.rc.carga += el.min; el.rc.ahorro += el.ahorro;
+        listo = { d: el.t.d, f: el.t.f }; o.fin = el.t.fin;
+        el.rc.filas.push({ o: o, op: op, min: el.min, su: el.su, ini: el.t.ini, fin: el.t.fin, alterno: el.nm !== op.recurso });
+        o.ruta.push(el.nm);
       });
       o.fechaFin = o.ok && o.fin != null ? E.addDays(R.hoy, o.fin) : null;
       o.tarde = o.fechaFin && o.fechaFin > o.req;
@@ -1045,18 +1072,58 @@
   function vSecuencia() {
     var P = programar();
     if (!P.ordenes.length) return '';
-    var tarde = P.ordenes.filter(function (o) { return o.tarde; }).length;
-    var h = '<h2>Programación de recursos</h2><p class="sub">Las órdenes entran por prioridad del buffer, no por fecha de entrega. Cada operación de la ruta empieza cuando terminó la anterior y el recurso está libre; se cuentan alistamientos, días laborables de cada recurso y festivos. No hay solapes ni horas extra.</p>' +
-      '<div class="card tw"><h3>Órdenes: ' + P.ordenes.length + ' programadas, ' + tarde + ' terminarían después de lo requerido</h3><table><tr><th>#</th><th class="l">Artículo</th><th>Prioridad</th><th>Orden</th><th>Cantidad</th><th class="l">Ruta</th><th>Terminaría</th><th>Requerida</th><th>Estado</th></tr>' +
+    var tarde = P.ordenes.filter(function (o) { return o.tarde; }).length, hayExtra = Object.keys(P.rec).some(function (k) { return P.rec[k].extraDisp > 0; });
+    var hayFam = P.ordenes.some(function (o) { return o.r.familia; }), ahorro = 0; Object.keys(P.rec).forEach(function (k) { ahorro += P.rec[k].ahorro; });
+    var h = '<h2>Programación de recursos</h2><p class="sub">Las órdenes entran por el estado del buffer, no por fecha de entrega. Cada operación empieza cuando terminó la anterior y el recurso está libre. Se cuentan alistamientos, días laborables y festivos; si una operación tiene recurso alterno, se usa el que termine antes.</p>' +
+      '<div class="barra">' + (hayExtra ? '<label class="tog"><input type="checkbox" id="horasExtra"' + (st.horasExtra ? ' checked' : '') + '> Usar las horas extra disponibles</label>' : '') +
+      (hayFam ? '<select id="secuencia"><option value="prioridad">Secuencia: prioridad de buffer pura</option><option value="familia"' + (st.secuencia === 'familia' ? ' selected' : '') + '>Secuencia: mismo color, agrupando por familia de alistamiento</option></select>' : '') +
+      (ahorro ? '<span class="nota">Alistamientos ahorrados por familia: ' + f0(ahorro) + ' minutos</span>' : '') + '</div>' +
+      '<div class="card tw"><h3>Órdenes: ' + P.ordenes.length + ' programadas, ' + tarde + ' terminarían después de lo requerido</h3><table><tr><th>#</th><th class="l">Artículo</th><th>Prioridad</th><th>Orden</th><th>Cantidad</th><th class="l">Ruta usada</th><th>Terminaría</th><th>Requerida</th><th>Estado</th></tr>' +
       P.ordenes.map(function (o) {
-        return '<tr data-item="' + esc(o.r.id) + '"><td>' + o.n + '</td><td class="l">' + nombre(o.r) + '</td><td>' + chip(o.r.colorPlan, pc(o.r.prioridad)) + '</td><td>' + o.tipo + '</td><td>' + f0(o.q) + '</td><td class="l">' + esc(o.ops.map(function (x) { return x.recurso; }).join(' → ')) + '</td><td>' + (o.fechaFin ? fecha(o.fechaFin) : '—') + '</td><td>' + fecha(o.req) + '</td><td>' + (o.fechaFin ? (o.tarde ? '<b style="color:#d64545">Tarde</b>' : 'A tiempo') : 'Sin capacidad definida') + '</td></tr>';
+        return '<tr data-item="' + esc(o.r.id) + '"><td>' + o.n + '</td><td class="l">' + nombre(o.r) + '</td><td>' + chip(o.r.colorPlan, pc(o.r.prioridad)) + '</td><td>' + o.tipo + '</td><td>' + f0(o.q) + '</td><td class="l">' + esc(o.ruta.join(' → ')) + '</td><td>' + (o.fechaFin ? fecha(o.fechaFin) : '—') + '</td><td>' + fecha(o.req) + '</td><td>' + (o.fechaFin ? (o.tarde ? '<b style="color:#d64545">Tarde</b>' : 'A tiempo') : 'Sin capacidad definida') + '</td></tr>';
       }).join('') + '</table></div>';
     Object.keys(P.rec).forEach(function (k) {
       var rc = P.rec[k]; if (!rc.filas.length) return;
-      h += '<div class="card tw"><h3>' + esc(k) + (rc.cap ? ' — ' + f0(rc.cap) + ' minutos por día, ' + rc.dias + ' días por semana · carga ' + f0(rc.carga) + ' minutos (' + f1(rc.carga / rc.cap) + ' días laborables)' : ' — sin capacidad definida en la hoja Recursos') + '</h3><table><tr><th>Orden #</th><th class="l">Artículo</th><th>Operación</th><th>Cantidad</th><th>Alistamiento</th><th>Minutos totales</th><th>Empieza</th><th>Termina</th></tr>' +
-        rc.filas.map(function (x) { return '<tr data-item="' + esc(x.o.r.id) + '"><td>' + x.o.n + '</td><td class="l">' + nombre(x.o.r) + '</td><td>' + x.op.sec + '</td><td>' + f0(x.o.q) + '</td><td>' + f0(x.op.setup) + '</td><td>' + f0(x.min) + '</td><td>' + (x.ini != null ? fecha(E.addDays(R.hoy, x.ini)) : '—') + '</td><td>' + (x.fin != null ? fecha(E.addDays(R.hoy, x.fin)) : '—') + '</td></tr>'; }).join('') + '</table></div>';
+      h += '<div class="card tw"><h3>' + esc(k) + (rc.cap ? ' — ' + f0(rc.cap) + ' minutos por día' + (st.horasExtra && rc.extraDisp ? ' (incluye ' + f0(rc.extraDisp) + ' de horas extra)' : '') + ', ' + rc.dias + ' días por semana · carga ' + f0(rc.carga) + ' minutos (' + f1(rc.carga / rc.cap) + ' días laborables)' : ' — sin capacidad definida en la hoja Recursos') + '</h3><table><tr><th>Orden #</th><th class="l">Artículo</th><th>Operación</th><th>Cantidad</th><th>Alistamiento</th><th>Minutos totales</th><th>Empieza</th><th>Termina</th><th class="l">Nota</th></tr>' +
+        rc.filas.map(function (x) { return '<tr data-item="' + esc(x.o.r.id) + '"><td>' + x.o.n + '</td><td class="l">' + nombre(x.o.r) + '</td><td>' + x.op.sec + '</td><td>' + f0(x.o.q) + '</td><td>' + f0(x.su) + '</td><td>' + f0(x.min) + '</td><td>' + (x.ini != null ? fecha(E.addDays(R.hoy, x.ini)) : '—') + '</td><td>' + (x.fin != null ? fecha(E.addDays(R.hoy, x.fin)) : '—') + '</td><td class="l">' + (x.alterno ? 'Recurso alterno' : '') + (x.su === 0 && x.o.r.familia ? (x.alterno ? ' · ' : '') + 'Misma familia, sin alistamiento' : '') + '</td></tr>'; }).join('') + '</table></div>';
     });
     return h;
+  }
+  // Artículos sin buffer: se piden contra la demanda de quienes los consumen
+  function vContraDemanda() {
+    var rows = R.items.filter(function (r) { return !r.buffer && !r.hibrido && (r.requerido > 0 || r.ordenMTO > 0); });
+    if (!rows.length) return '';
+    return '<h2>Artículos sin buffer: pedido contra demanda</h2><p class="sub">No se reponen por buffer. Se pide solo lo que hoy les exigen los artículos que los consumen (órdenes sugeridas y aprobadas) y los pedidos vencidos, descontando lo que ya hay y lo que viene en camino.</p>' +
+      '<div class="card tw"><table><tr><th>Artículo</th><th>Requerido hoy</th><th>Disponible</th><th>En tránsito</th><th>Orden a lanzar</th><th>Fecha requerida</th><th class="l">Lo piden</th></tr>' + rows.map(function (r) {
+        var quien = r.parents.map(function (p) { var x = R.byId.get(p.id); return (x.orden || x.liberada || x.ordenMTO) ? x.sku : null; }).filter(Boolean).join(', ');
+        return '<tr data-item="' + esc(r.id) + '"><td>' + nombre(r) + '</td><td>' + f0(r.requerido) + '</td><td>' + f0(r.inventario) + '</td><td>' + f0(r.enTransito) + '</td><td><b>' + (r.ordenMTO ? f0(r.ordenMTO) : '—') + '</b></td><td>' + (r.ordenMTO ? fecha(r.fechaReq) : '—') + '</td><td class="l">' + esc(quien || 'Pedidos de clientes') + '</td></tr>';
+      }).join('') + '</table></div>';
+  }
+  // Modelo híbrido de distribución: destinos con buffer, origen sin buffer y corrida conjunta
+  function vHibrido() {
+    var hs = R.items.filter(function (r) { return r.hibrido; });
+    if (!hs.length) return '';
+    var h = '<h2>Modelo híbrido: corrida conjunta</h2><p class="sub">Artículos de alta rotación que no pasan por un buffer central. La corrida se decide con el flujo neto de todos los destinos a la vez: se lanza cuando lo que falta para llevarlos al tope verde alcanza el pedido mínimo del origen, aunque algunos estén en verde.</p>';
+    hs.forEach(function (r) {
+      var b = r.hibrido;
+      h += '<div class="card tw"><h3>' + esc(r.sku) + ' · ' + esc(r.descripcion) + ' — falta ' + f0(b.total) + ' frente a un pedido mínimo de ' + f0(b.moq) + '</h3>' +
+        '<div class="aviso' + (b.genera ? ' ok' : '') + '">' + (b.genera ? 'Se lanza la corrida: lo que falta en la red alcanza el pedido mínimo. Todos los destinos reciben hasta su tope verde.' : 'Todavía no se lanza: la red completa no justifica el pedido mínimo' + (b.destinos.some(function (x) { return R.byId.get(x.id).hibridoEspera; }) ? ', aunque hay destinos en amarillo o rojo. Vigílelos en Ejecución.' : '.')) + '</div>' +
+        '<table><tr><th>Destino</th><th>Prioridad</th><th>Flujo neto</th><th>Tope verde</th><th>Falta para el tope verde</th><th>Orden en esta corrida</th></tr>' + b.destinos.map(function (x) { var q = R.byId.get(x.id); return '<tr data-item="' + esc(q.id) + '"><td>' + nombre(q) + '</td><td>' + chip(q.colorPlan, pc(q.prioridad)) + '</td><td>' + f0(q.flujoNeto) + '</td><td>' + f0(q.tog) + '</td><td>' + f0(x.falta) + '</td><td><b>' + (q.orden ? f0(q.orden) : '—') + '</b></td></tr>'; }).join('') + '</table></div>';
+    });
+    return h;
+  }
+  // BOM matricial: qué componente entra en qué producto, para ver los compartidos de un vistazo
+  function vMatriz() {
+    var padres = R.items.filter(function (r) { return r.comps.length; }), comps = R.items.filter(function (r) { return r.parents.length; });
+    if (!padres.length || !comps.length) return '';
+    padres = padres.slice(0, 18); comps = comps.slice().sort(function (a, b) { return b.parents.length - a.parents.length; }).slice(0, 40);
+    var q = {}; padres.forEach(function (p) { p.comps.forEach(function (c) { q[p.id + '|' + c.id] = c.q; }); });
+    return '<div class="card tw"><h3>BOM matricial</h3><p class="nota" style="margin-top:-4px">Cada fila es un componente y cada columna un artículo que lo consume. Los componentes que entran en varios productos son los mejores candidatos a buffer: un solo inventario protege a todos.</p>' +
+      '<table class="matriz"><tr><th>Componente</th><th>Usos</th>' + padres.map(function (p) { return '<th title="' + esc(p.descripcion) + '">' + (p.buffer ? '<i class="bf"></i>' : '<i class="nb"></i>') + esc(p.sku) + '</th>'; }).join('') + '</tr>' +
+      comps.map(function (c) {
+        return '<tr data-item="' + esc(c.id) + '"><td>' + (c.buffer ? '<i class="bf"></i>' : '<i class="nb"></i>') + '<b>' + esc(c.sku) + '</b><small>' + esc(c.descripcion) + '</small></td><td>' + (c.parents.length > 1 ? '<span class="chip c-verde">' + c.parents.length + '</span>' : c.parents.length) + '</td>' +
+          padres.map(function (p) { var v = q[p.id + '|' + c.id]; return '<td class="' + (v != null ? 'si' : '') + '">' + (v != null ? f2(v) : '') + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</table><div class="leyenda"><span><i class="bf" style="width:10px;height:12px"></i>Con buffer</span><span><i class="nb" style="width:10px;height:12px"></i>Sin buffer</span><span>El número es la cantidad por unidad del artículo de la columna.</span></div></div>';
   }
   // Descuentos por volumen: ¿conviene subir el pedido hasta el siguiente escalón?
   function vDescuentos() {
@@ -1258,9 +1325,39 @@
   /* ---------- Render y eventos ---------- */
   var VISTAS = { resumen: vResumen, buffers: vBuffers, plan: vPlan, ejec: vEjec, juego: vJuego, metodo: vMetodo, anal: vAnalitica, proy: vProyeccion, tiempo: vTiempo, pron: vPron, estr: vEstr, datos: vDatos, ajustes: vAjustes, ayuda: vAyuda };
   var $ = function (id) { return document.getElementById(id); };
+  // Navegación organizada por los cinco componentes del método
+  var NAV = [
+    { items: [['resumen', 'Inicio']] },
+    { n: '1', g: 'Posicionar', c: 'Posicionamiento estratégico', items: [['estr', 'Estructura y desacople', 'Red de distribución']] },
+    { n: '2', g: 'Proteger', c: 'Perfiles y niveles de buffer', items: [['buffers', 'Buffers']] },
+    { n: '3', g: 'Ajustar', c: 'Ajustes dinámicos', items: [['pron', 'Pronósticos'], ['proy', 'Proyección']] },
+    { n: '4', g: 'Planear', c: 'Planeación por demanda', items: [['plan', 'Planeación']] },
+    { n: '5', g: 'Ejecutar', c: 'Ejecución visible y colaborativa', items: [['ejec', 'Ejecución']] },
+    { g: 'Medir y mejorar', items: [['tiempo', 'Buffer en el tiempo'], ['anal', 'Analítica']] },
+    { g: 'Aprender', items: [['metodo', 'Método'], ['juego', 'Juego de la cadena'], ['ayuda', 'Cómo se calcula']] },
+    { g: 'Configurar', items: [['datos', 'Datos'], ['ajustes', 'Ajustes']] }
+  ];
   function render() {
     $('modo').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.modo === st.modo); });
-    $('tabs').innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '"' + (t[0] === st.tab ? ' class="on"' : '') + '>' + (t[0] === 'estr' && st.modo === 'distribucion' ? 'Red' : t[1]) + '</button>'; }).join('');
+    var prod = st.modo === 'produccion', b = conBuffer(), nOrd = b.filter(function (r) { return r.orden > 0; }).length;
+    var nAl = b.filter(function (r) { return r.colorEjec === 'rojo' || r.colorEjec === 'oscuro' || r.colorProy === 'oscuro'; }).length;
+    var peor = b.some(function (r) { return r.orden > 0 && (r.colorPlan === 'rojo' || r.colorPlan === 'oscuro'); }) ? 'rojo' : nOrd ? 'amarillo' : 'verde';
+    var insignia = { buffers: [b.length, ''], plan: [nOrd, peor], ejec: [nAl, nAl ? 'rojo' : 'verde'] }, actual = null;
+    $('tabs').innerHTML = NAV.map(function (g) {
+      var act = g.items.some(function (t) { return t[0] === st.tab; }); if (act) actual = g;
+      return '<div class="grupo' + (act ? ' act' : '') + '">' + (g.g ? '<div class="gt">' + (g.n ? '<span class="num">' + g.n + '</span>' : '') + g.g + '</div>' : '') +
+        g.items.map(function (t) {
+          var ins = insignia[t[0]], nom = !prod && t[2] ? t[2] : t[1];
+          return '<button data-tab="' + t[0] + '"' + (t[0] === st.tab ? ' class="on" aria-current="page"' : '') + '><span>' + nom + '</span>' + (ins ? '<span class="bdg' + (ins[1] ? ' b-' + ins[1] : '') + '">' + ins[0] + '</span>' : '') + '</button>';
+        }).join('') + '</div>';
+    }).join('');
+    var d0 = datos(), tit = actual ? actual.items.filter(function (t) { return t[0] === st.tab; })[0] : null;
+    $('bar').innerHTML = '<button class="menu" data-act="menu" aria-label="Abrir el menú">☰</button>' +
+      '<div class="ctx"><small>' + (actual && actual.n ? 'Componente ' + actual.n + ' · ' + actual.c : actual && actual.g ? actual.g : (prod ? 'Producción' : 'Distribución')) + '</small><b>' + (tit ? (!prod && tit[2] ? tit[2] : tit[1]) : '') + '</b></div>' +
+      '<div class="pasos" title="Los cinco componentes">' + ['1', '2', '3', '4', '5'].map(function (n) { return '<span' + (actual && actual.n === n ? ' class="on"' : '') + '></span>'; }).join('') + '</div>' +
+      '<span class="pill f">' + (prod ? 'Producción' : 'Distribución') + ' · ' + fecha(R.hoy) + '</span>' +
+      '<span class="pill ' + (carpeta.h ? 'ok' : d0.ejemplo ? 'av' : 'ok') + '"><i></i>' + (carpeta.h ? 'Carpeta: ' + esc(carpeta.h.name) : d0.ejemplo ? 'Datos de ejemplo' : 'Datos propios') + '</span>';
+    $('app').classList.remove('abierto');
     $('main').innerHTML = VISTAS[st.tab]();
     var r = st.sel && R.byId.get(st.sel), dw = $('drawer');
     dw.hidden = !r; dw.innerHTML = r ? vDetalle(r) : '';
@@ -1273,7 +1370,8 @@
     if ((el = t.closest('[data-tab]'))) { ir(el.dataset.tab); return; }
     if ((el = t.closest('[data-act]'))) {
       var a = el.dataset.act;
-      if (a === 'cerrar') { st.sel = null; render(); }
+      if (a === 'menu') { $('app').classList.toggle('abierto'); }
+      else if (a === 'cerrar') { st.sel = null; render(); }
       else if (a === 'csv') csvOrdenes();
       else if (a === 'plantilla') plantilla();
       else if (a === 'plMin') plantillaVacia(false);
@@ -1314,6 +1412,8 @@
     else if (t.id === 'simSel') { st.simSel = t.value; render(); }
     else if (t.id === 'simDias') { st.simDias = +t.value; render(); }
     else if (t.id === 'simFuente') { st.simFuente = t.value; render(); }
+    else if (t.id === 'horasExtra') { st.horasExtra = t.checked; render(); }
+    else if (t.id === 'secuencia') { st.secuencia = t.value; render(); }
     else if (t.id === 'proyModo') { st.proyModo = t.value; render(); }
     else if (t.id === 'proyPct') { var pv = parseFloat(t.value); if (isFinite(pv) && pv > -100) { st.proyPct = pv; render(); } }
     else if (t.id === 'jRol') jg.rol = +t.value;
