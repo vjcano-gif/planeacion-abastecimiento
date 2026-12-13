@@ -92,6 +92,7 @@
     'Datos · Producción': 'Data · Production', 'Datos · Distribución': 'Data · Distribution',
     'Llene la columna und_estiba de la hoja Articulos para proyectar posiciones de estiba.': 'Fill in the und_estiba column of the Articulos sheet to project pallet positions.',
     'La proyección no considera las órdenes aprobadas abiertas; solo compara tamaños de buffer.': 'The projection does not consider open approved orders; it only compares buffer sizes.',
+    'diferencia (-# %)': 'difference (-# %)', '−# % frente al buffer': '−# % versus the buffer', 'Flujo neto -# (inventario + lo que viene − lo que debe). Topes: rojo #, amarillo #, verde #. Un buffer pediría': 'Net flow -# (inventory + what is coming − what you owe). Tops: red #, yellow #, green #. A buffer would order',
     'Posicionar · Proteger · Halar': 'Position · Protect · Pull', 'Sin buffer': 'Not buffered'
   };
   for (k in E) if (Object.prototype.hasOwnProperty.call(E, k)) D[k] = E[k];
