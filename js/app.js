@@ -272,7 +272,7 @@
       rows.slice(0, MAXF).map(function (r) {
         var ca = r.cambioADU, fuerte = ca != null && Math.abs(ca) >= R.settings.alertaADU;
         return '<tr data-item="' + esc(r.id) + '"><td>' + nombre(r) + '</td><td>' + '<b title="' + esc(perfilTexto(r.perfil)) + '">' + r.perfil + '</b>' + (r.perfilManual ? ' <span class="nota">manual</span>' : '') + '</td><td>' + TIPOB[r.tipoBuf] + '</td><td>' + f1(r.adu) + (r.daf !== 1 ? ' <span class="nota">× ' + f2(r.daf) + '</span>' : '') + '</td><td>' + (ca == null ? '—' : '<span style="' + (fuerte ? 'color:#d64545;font-weight:600' : '') + '">' + (ca >= 0 ? '+' : '−') + nf0.format(Math.abs(ca) * 100) + ' %</span>') + '</td><td>' + f0(r.dlt) + '</td><td>' + f2(r.fLT) + ' <span class="nota">' + r.catLT + '</span></td><td>' + f2(r.cv) + '</td><td>' + f2(r.fVar) + ' <span class="nota">' + r.catVar + '</span></td><td>' + f0(r.roja) + '</td><td>' + f0(r.amarilla) + '</td><td>' + f0(r.verde) + '</td><td>' + f0(r.tog) + '</td><td>' + f1(frec(r)) + '</td><td class="l">' + barra(r) + '</td></tr>';
-      }).join('') + '</table></div>' + tope(rows) + LEY + '<div style="height:16px"></div>' + vPerfiles(rows) + '<div style="height:0"></div>' + indiceFlujo(rows);
+      }).join('') + '</table></div>' + tope(rows) + LEY + '<div style="height:16px"></div>' + vPerfiles(rows) + '<div style="height:0"></div>' + indiceFlujo(rows) + vEOQ(rows);
   }
 
   function vPlan() {
@@ -358,11 +358,79 @@
     return '<div class="card tw"><h3>El buffer frente a las políticas clásicas</h3><p class="nota" style="margin-top:-4px">Inventario promedio que pediría cada política con el mismo consumo, lead time y nivel de servicio del grupo. Punto de reorden <code>s = ADU × L + k × σ × √L</code>; máximo <code>S = ADU × (R + L) + k × σ × √(R + L)</code>, con R el ciclo de pedido del artículo o ' + f0(R.settings.revision) + ' días.</p>' +
       '<div class="kpis" style="margin:10px 0"><div class="kpi"><b>$ ' + f0(t.d) + '</b><span>buffers por demanda (roja + verde ÷ 2)</span></div><div class="kpi"><b>$ ' + f0(t.m) + '</b><span>mín-máx (s, S) · ' + dif(t.m) + '</span></div><div class="kpi"><b>$ ' + f0(t.r) + '</b><span>revisión periódica (R, S) · ' + dif(t.r) + '</span></div>' +
       '<div class="kpi"><b>' + est['Bajo el punto de reorden'] + ' / ' + est.Ideal + ' / ' + est.Sobreinventario + '</b><span>según mín-máx: bajo el punto de reorden / ideal / sobreinventario</span></div></div>' +
-      '<table><tr><th>Artículo</th><th>k</th><th>σ diaria</th><th>Punto de reorden s</th><th>Máximo S</th><th>Disponible</th><th class="l">Lectura mín-máx</th><th>Promedio mín-máx</th><th>Promedio (R, S)</th><th>Promedio buffer</th></tr>' +
+      '<table><tr><th>Artículo</th><th>k</th><th>σ diaria</th><th>Punto de reorden s</th><th>Máximo S</th><th>Surtido teórico</th><th>Disponible</th><th class="l">Lectura mín-máx</th><th>Promedio mín-máx</th><th>Promedio (R, S)</th><th>Promedio buffer</th></tr>' +
       con.slice(0, MAXF).map(function (r) {
         var c = r.clasico, col = c.estado === 'Ideal' ? '#3fa35b' : c.estado === 'Sobreinventario' ? '#3b82c4' : '#d64545';
-        return '<tr data-item="' + esc(r.id) + '"><td>' + nombre(r) + '</td><td>' + f2(c.k) + '</td><td>' + f1(r.sigmaDia) + '</td><td>' + f0(c.s) + '</td><td>' + f0(c.S) + '</td><td>' + f0(r.inventario) + '</td><td class="l"><b style="color:' + col + '">' + c.estado + '</b></td><td>' + f0(c.invMinMax) + '</td><td>' + f0(c.invRS) + '</td><td>' + f0(r.objetivo) + '</td></tr>';
-      }).join('') + '</table><p class="nota" style="margin-top:8px">Sirve para mostrar el cambio a quien hoy maneja mín-máx. No es una comparación de servicio: las políticas clásicas reaccionan al inventario disponible, y el buffer al flujo neto.</p></div>';
+        return '<tr data-item="' + esc(r.id) + '"><td>' + nombre(r) + '</td><td>' + f2(c.k) + '</td><td>' + f1(r.sigmaDia) + '</td><td>' + f0(c.s) + '</td><td>' + f0(c.S) + '</td><td>' + nf1.format(c.surtido * 100) + ' %</td><td>' + f0(r.inventario) + '</td><td class="l"><b style="color:' + col + '">' + c.estado + '</b></td><td>' + f0(c.invMinMax) + '</td><td>' + f0(c.invRS) + '</td><td>' + f0(r.objetivo) + '</td></tr>';
+      }).join('') + '</table><p class="nota" style="margin-top:8px">Cuando hay recepciones registradas, σ incluye la variación del lead time: <code>√(L × σd² + ADU² × σL²)</code>. El surtido teórico es la parte de la demanda que el mín-máx atendería desde inventario. Sirve para mostrar el cambio a quien hoy maneja mín-máx. No es una comparación de servicio: las políticas clásicas reaccionan al inventario disponible, y el buffer al flujo neto.</p></div>';
+  }
+  // Indicadores generales de inventario
+  function vIndicadores(rows) {
+    var valor = 0, uso = 0, lento = 0, exceso = 0;
+    rows.forEach(function (r) { var v = Math.max(0, r.inventario) * r.costo; valor += v; uso += r.adu * r.costo; if (r.diasSinVenta >= R.settings.diasLento) lento += v; exceso += Math.max(0, r.inventario - r.tog) * r.costo; });
+    if (!(valor > 0) || !(uso > 0)) return '';
+    return '<div class="card"><h3>Indicadores de inventario</h3><div class="kpis" style="margin:0"><div class="kpi"><b>' + f1(uso * 365 / valor) + '</b><span>rotación anual (consumo del año ÷ inventario)</span></div>' +
+      '<div class="kpi"><b>' + f0(valor / uso) + '</b><span>días de inventario</span></div>' +
+      '<div class="kpi"><b>$ ' + f0(exceso) + '</b><span>inventario por encima del tope verde (' + pc(exceso / valor) + ')</span></div>' +
+      '<div class="kpi"><b>$ ' + f0(lento) + '</b><span>en artículos con ' + R.settings.diasLento + ' días o más sin demanda</span></div></div></div>';
+  }
+  // Cumplimiento de los proveedores, medido con las recepciones
+  function vSuministro() {
+    var its = R.items.filter(function (r) { return r.sum; });
+    if (!its.length) return '<div class="card"><h3>Cumplimiento del suministro</h3><p class="nota">Con la hoja Recepciones (fecha prometida y fecha real de cada entrega) la app mide el atraso y la variabilidad del lead time de cada artículo, y la usa en el buffer en lugar de una categoría puesta a ojo.</p></div>';
+    return '<div class="card tw"><h3>Cumplimiento del suministro</h3><p class="nota" style="margin-top:-4px">Medido con las recepciones registradas. La variabilidad sale de la desviación del lead time frente a su promedio: baja hasta ' + pc(R.settings.cvLTbajo) + ', media hasta ' + pc(R.settings.cvLTmedio) + '. Si el artículo no tiene una categoría fijada a mano, esta es la que usa el buffer.</p>' +
+      '<table><tr><th>Artículo</th><th class="l">Proveedor</th><th>Recepciones</th><th>A tiempo</th><th>Atraso promedio</th><th>Lead time real</th><th>Desviación del lead time</th><th class="l">Variabilidad del suministro</th></tr>' +
+      its.slice().sort(function (a, b) { return b.sum.cvLT - a.sum.cvLT; }).slice(0, MAXF).map(function (r) {
+        var s = r.sum, col = s.cat === 'alta' ? '#d64545' : s.cat === 'media' ? '#b8860b' : '#3fa35b';
+        return '<tr data-item="' + esc(r.id) + '"><td>' + nombre(r) + '</td><td class="l">' + esc(r.proveedor || '—') + '</td><td>' + s.n + '</td><td>' + pc(s.aTiempo) + '</td><td>' + (s.atraso == null ? '—' : f1(s.atraso) + ' días') + '</td><td>' + (s.ltProm == null ? '—' : f1(s.ltProm) + ' días') + '</td><td>' + f1(s.sL) + ' días</td><td class="l"><b style="color:' + col + '">' + s.cat + '</b> <span class="nota">' + (r.varSumMedida ? 'medida, la usa el buffer' : r.buffer ? 'medida; el buffer usa la fijada a mano' : 'medida') + '</span></td></tr>';
+      }).join('') + '</table></div>';
+  }
+  // Conteo cíclico: cuántos artículos contar cada día según su clase ABC
+  function vConteo(rows) {
+    var n = { A: 0, B: 0, C: 0 }, S = R.settings, tot = 0;
+    rows.forEach(function (r) { n[r.abc === 'D' ? 'C' : r.abc]++; });
+    var filas = [['A', S.conteoA], ['B', S.conteoB], ['C', S.conteoC]].map(function (x) { var d = x[1] > 0 ? n[x[0]] / x[1] : 0; tot += d; return '<tr><td class="l"><b>' + x[0] + '</b></td><td>' + n[x[0]] + '</td><td>' + f0(x[1]) + ' días hábiles</td><td>' + f1(d) + '</td></tr>'; }).join('');
+    return '<div class="card tw"><h3>Conteo cíclico</h3><p class="nota" style="margin-top:-4px">El flujo neto depende de que el inventario registrado sea el real. En lugar de un inventario físico anual, se cuenta un poco cada día: más seguido lo que más pesa.</p>' +
+      '<div class="kpis" style="margin:10px 0"><div class="kpi"><b>' + f0(Math.ceil(tot)) + '</b><span>artículos por contar cada día hábil</span></div></div>' +
+      '<table><tr><th class="l">Clase</th><th>Artículos</th><th>Se cuenta cada</th><th>Artículos por día</th></tr>' + filas + '</table><p class="nota" style="margin-top:8px">Los artículos sin volumen se cuentan con la clase C. Las frecuencias se cambian en Ajustes.</p></div>';
+  }
+  // Lote económico frente a la zona verde
+  function vEOQ(rows) {
+    var its = rows.filter(function (r) { return r.eoq; });
+    if (!its.length) return '';
+    var ext = 0; its.forEach(function (r) { ext += Math.max(0, r.eoq.exceso); });
+    return '<div class="card tw"><h3>Lote económico frente a la zona verde</h3><p class="nota" style="margin-top:-4px">El lote económico equilibra el costo de pedir con el de mantener inventario. La zona verde define el tamaño real del pedido; cuando es mucho mayor que el lote económico (casi siempre por el pedido mínimo), la diferencia tiene un costo anual que se puede llevar a la negociación con el proveedor.</p>' +
+      '<div class="kpis" style="margin:10px 0"><div class="kpi"><b>$ ' + f0(ext) + '</b><span>sobrecosto anual por pedir con la zona verde actual y no con el lote económico</span></div></div>' +
+      '<table><tr><th>Artículo</th><th>Costo de pedir</th><th>Lote económico</th><th>Días que cubre</th><th>Zona verde</th><th>Verde ÷ lote</th><th>Costo anual con la verde</th><th>Con el lote económico</th><th>Sobrecosto</th></tr>' +
+      its.slice().sort(function (a, b) { return b.eoq.exceso - a.eoq.exceso; }).slice(0, MAXF).map(function (r) {
+        var e = r.eoq;
+        return '<tr data-item="' + esc(r.id) + '"><td>' + nombre(r) + '</td><td>$ ' + f0(r.costoPedido) + '</td><td>' + f0(e.q) + '</td><td>' + f1(e.dias) + '</td><td>' + f0(r.verde) + '</td><td><b style="color:' + (e.razon > 1.5 || e.razon < 0.67 ? '#d64545' : '#3fa35b') + '">× ' + f1(e.razon) + '</b></td><td>$ ' + f0(e.costoVerde) + '</td><td>$ ' + f0(e.costoEoq) + '</td><td>$ ' + f0(e.exceso) + '</td></tr>';
+      }).join('') + '</table><p class="nota" style="margin-top:8px">Costo anual = pedidos al año × costo de pedir + mitad del lote × costo de mantener (' + pc(R.settings.tasaInv) + ' del costo al año). El lote económico es una referencia: el buffer no lo usa para calcular zonas.</p></div>';
+  }
+  // Distribución: ¿inventario en cada sede, solo en el centro, o en ambos?
+  function vAgrupar() {
+    var filas = '', t = { a: 0, c: 0, s: 0 };
+    R.items.forEach(function (hb) {
+      if (!hb.buffer || hb.origen) return;
+      var sp = hb.parents.map(function (p) { return R.byId.get(p.id); }).filter(function (x) { return x.buffer && x.origen; });
+      if (sp.length < 2) return;
+      var sumSig = 0, objSedes = 0, soloSedes = 0, aduSedes = 0;
+      sp.forEach(function (x) { aduSedes += x.adu; });
+      sp.forEach(function (x) {
+        sumSig += x.sigmaDia; objSedes += x.objetivo * x.costo;
+        // Mismo factor de lead time que el centro, para que la comparación sea pareja
+        var dl = hb.lt + x.lt, f = hb.fLT, am = x.adu * dl;
+        soloSedes += (am * f * (1 + x.fVar) + Math.max(am * f, x.moq, aduSedes > 0 ? hb.moq * x.adu / aduSedes : 0) / 2) * x.costo;
+      });
+      var actual = hb.objetivo * hb.costo + objSedes, centro = hb.objetivo * hb.costo, red = sumSig > 0 ? 1 - hb.sigmaDia / sumSig : 0;
+      t.a += actual; t.c += centro; t.s += soloSedes;
+      filas += '<tr data-item="' + esc(hb.id) + '"><td><b>' + esc(hb.sku) + '</b><small>' + esc(hb.descripcion) + '</small></td><td>' + sp.length + '</td><td>' + f1(sumSig) + '</td><td>' + f1(hb.sigmaDia) + '</td><td><b>' + pc(red) + '</b></td><td>$ ' + f0(actual) + '</td><td>$ ' + f0(centro) + '</td><td>$ ' + f0(soloSedes) + '</td></tr>';
+    });
+    if (!filas) return '';
+    return '<div class="card tw"><h3>Centralizar o descentralizar</h3><p class="nota" style="margin-top:-4px">Al juntar la demanda de varias sedes en un solo punto, las subidas de unas se compensan con las bajadas de otras y la variabilidad total baja. La tabla compara el inventario promedio objetivo de tres diseños de red para cada producto.</p>' +
+      '<div class="kpis" style="margin:10px 0"><div class="kpi"><b>$ ' + f0(t.a) + '</b><span>como está hoy: buffer en el centro y en cada sede</span></div><div class="kpi"><b>$ ' + f0(t.c) + '</b><span>solo en el centro; las sedes piden y esperan el traslado</span></div><div class="kpi"><b>$ ' + f0(t.s) + '</b><span>solo en las sedes; cada una espera al proveedor más el traslado</span></div></div>' +
+      '<table><tr><th>Producto</th><th>Sedes</th><th>σ diaria sumada de las sedes</th><th>σ diaria agrupada</th><th>Reducción por agrupar</th><th>Hoy</th><th>Solo en el centro</th><th>Solo en las sedes</th></tr>' + filas + '</table>' +
+      '<p class="nota" style="margin-top:8px">Menos inventario no es lo único que cuenta: con el buffer solo en el centro el cliente de cada sede espera el tiempo de traslado. Revise la tolerancia del cliente antes de decidir. «Solo en las sedes» reparte el pedido mínimo del proveedor entre ellas según su consumo.</p></div>';
   }
   function vAnalitica() {
     var rows = filtrar(conBuffer()), datos = [], hayReal = false, haySim = false;
@@ -389,7 +457,7 @@
         var p = frec(x.r), o = x.g.frecReal;
         return '<tr data-item="' + esc(x.r.id) + '"><td>' + nombre(x.r) + '</td><td>' + f1(p) + ' días</td><td>' + (o ? f1(o) + ' días' : '—') + '</td><td>' + (o && p ? f1(o - p) : '—') + '</td><td>' + x.g.ordenes + '</td></tr>';
       }).join('') + '</table><p class="nota" style="margin-top:8px">Si la frecuencia observada es mucho menor que la planeada, se está pidiendo más seguido de lo previsto: el buffer puede estar corto o la demanda creció.</p></div>';
-    h += vClasificacion(rows) + vPoliticas(rows);
+    h += vIndicadores(rows) + vClasificacion(rows) + vPoliticas(rows) + vSuministro() + vConteo(rows);
     // Movimiento: quién se aceleró y quién dejó de venderse (clave en retail y en productos de vida corta)
     var mov = rows.filter(function (r) { return r.directa; }).map(function (r) { return { r: r, ac: r.aduPasado > 0 && r.adu14 != null ? r.adu14 / r.aduPasado : null }; });
     var rap = mov.filter(function (x) { return x.ac != null && x.ac >= 1.5; }).sort(function (a, b) { return b.ac - a.ac; }).slice(0, 10);
@@ -486,6 +554,19 @@
     h += '<div class="card tw"><h3>Comparación de métodos en el tramo de prueba</h3><table><tr><th>Método</th><th>MAD</th><th>MSE</th><th>RMSE</th><th>MAPE</th><th>MPE (sesgo)</th></tr>' +
       p.metodos.map(function (m) { return '<tr' + (p.mejor && m.id === p.mejor.id ? ' class="gan"' : '') + '><td>' + esc(m.nombre) + '</td><td>' + f1(m.mad) + '</td><td>' + f0(m.mse) + '</td><td>' + f1(m.rmse) + '</td><td>' + (m.mape == null ? '—' : f1(m.mape) + ' %') + '</td><td>' + (m.mpe == null ? '—' : f1(m.mpe) + ' %') + '</td></tr>'; }).join('') + '</table>' +
       (p.metodos.length ? '<p class="nota" style="margin-top:8px">MAD: error promedio en unidades. MSE y RMSE castigan más los errores grandes. MAPE: error promedio en porcentaje. MPE cerca de cero indica que el método no sobrestima ni subestima de forma sistemática; negativo es que pronostica de más.</p>' : '<p class="nota">Historia insuficiente para comparar métodos.</p>') + '</div>';
+    // Señal de rastreo: ¿el método ganador se está equivocando siempre hacia el mismo lado?
+    var lim = R.settings.tsLimite, conTS = cands.filter(function (c) { return c.pron.ts != null; }).sort(function (a, b) { return Math.abs(b.pron.ts) - Math.abs(a.pron.ts); });
+    function leeTS(v) { return Math.abs(v) <= lim ? 'Sin sesgo' : v > 0 ? 'Subestima la demanda' : 'Sobrestima la demanda'; }
+    if (conTS.length) {
+      var fuera = conTS.filter(function (c) { return Math.abs(c.pron.ts) > lim; }).length;
+      h += '<div class="card tw"><h3>Señal de rastreo</h3><p class="nota" style="margin-top:-4px">Suma de los errores del método ganador dividida por su error absoluto medio, sobre los últimos periodos. Fuera de ±' + f0(lim) + ' el pronóstico falla de forma sostenida hacia un lado: el método se quedó corto o el patrón de la demanda cambió.' +
+        (p.ts != null ? ' En este artículo vale <b>' + f1(p.ts) + '</b>.' : '') + '</p>' +
+        '<div class="kpis" style="margin:10px 0"><div class="kpi"><b style="color:' + (fuera ? '#d64545' : '#3fa35b') + '">' + fuera + '</b><span>artículos con pronóstico sesgado, de ' + conTS.length + '</span></div></div>' +
+        '<table><tr><th>Artículo</th><th class="l">Método ganador</th><th>Señal de rastreo</th><th>Periodos</th><th class="l">Lectura</th></tr>' + conTS.slice(0, 12).map(function (c) {
+          var v = c.pron.ts, mal = Math.abs(v) > lim;
+          return '<tr data-item="' + esc(c.id) + '"><td>' + nombre(c) + '</td><td class="l">' + esc(c.pron.mejor ? c.pron.mejor.nombre : '—') + '</td><td><b style="color:' + (mal ? '#d64545' : 'inherit') + '">' + f1(v) + '</b></td><td>' + c.pron.tsN + '</td><td class="l">' + leeTS(v) + '</td></tr>';
+        }).join('') + '</table></div>';
+    }
     if (p.acf && p.acf.r.length) {
       var ar = p.acfRes, resOk = ar && ar.r.length ? ar.q <= ar.critico : null;
       h += '<div class="grid2"><div class="card"><h3>Autocorrelación de la demanda</h3><p class="nota" style="margin-top:-4px">Patrón detectado: <b>' + esc(p.patron) + '</b>. Las barras que salen de la franja gris son significativas.</p>' + correlograma(p.acf) + '</div>' +
@@ -538,11 +619,12 @@
       (prod ? 'Lista de materiales con los puntos de desacople. El lead time desacoplado (DLT) de un artículo es su lead time más la ruta más larga de componentes sin buffer; un componente con buffer corta la acumulación.'
         : 'Cada origen abastece a sus destinos. El buffer del destino usa como lead time el tiempo de traslado; el del origen, el lead time del proveedor y la demanda sumada de sus destinos.') + '</p>' +
       '<div class="card"><ul class="arbol">' + raices.slice(0, 200).map(function (r) { return nodo(r, null, 0); }).join('') + '</ul>' +
-      '<div class="leyenda"><span><i class="bf" style="width:10px;height:12px"></i>Con buffer</span><span><i class="nb" style="width:10px;height:12px"></i>Sin buffer</span></div></div>' + (prod ? vMatriz() : '') + pos;
+      '<div class="leyenda"><span><i class="bf" style="width:10px;height:12px"></i>Con buffer</span><span><i class="nb" style="width:10px;height:12px"></i>Sin buffer</span></div></div>' + (prod ? vMatriz() : vAgrupar()) + pos;
   }
 
   var COLS = {
-    Articulos: [['sku', 'Código del artículo (obligatorio)'], ['descripcion', 'Nombre'], ['ubicacion', 'Bodega o sede; déjela vacía si solo hay una'], ['origen', 'Distribución: ubicación que abastece a esta'], ['tipo', 'Comprado, Fabricado o Trasladado (informativo)'], ['lead_time', 'Días de compra, fabricación o traslado'], ['moq', 'Pedido mínimo'], ['multiplo', 'Múltiplo de pedido'], ['ciclo_pedido', 'Días entre pedidos impuestos'], ['buffer', 'S si lleva buffer, N si no'], ['tipo_buffer', 'Vacío = reposición normal; MM = mín-máx (sin zona amarilla); RO = zonas manuales; LT = sin buffer pero vigilado por lead time'], ['zona_roja', 'Solo RO: valor manual de la zona roja'], ['zona_amarilla', 'Solo RO: valor manual de la zona amarilla'], ['zona_verde', 'Solo RO: valor manual de la zona verde'],['factor_lt', 'Opcional: reemplaza el factor de lead time automático'], ['factor_var', 'Opcional: reemplaza el factor de variabilidad automático'], ['daf', 'Factor de ajuste de demanda (1 = sin ajuste)'], ['inventario', 'Disponible hoy'], ['costo', 'Costo unitario'], ['und_estiba', 'Opcional: unidades por estiba, para proyectar espacio'], ['recurso', 'Opcional: recurso crítico que lo fabrica'], ['min_und', 'Opcional: minutos de ese recurso por unidad'], ['proveedor', 'Opcional: proveedor, para armar pedidos con mínimo de compra'], ['perfil', 'Opcional: perfil de buffer asignado a mano, por ejemplo PLH. Vacío = se calcula solo'], ['min_exhibicion', 'Opcional (retail): unidades mínimas de exhibición; la zona roja no baja de ahí y las zonas quedan en enteros'], ['tolerancia_cliente', 'Opcional: días que el cliente está dispuesto a esperar'], ['var_suministro', 'Opcional: variabilidad del proveedor o de la planta: A alta, M media, B baja. Manda la peor entre esta y la de la demanda'], ['familia', 'Opcional: familia de alistamiento; dos órdenes seguidas de la misma familia no repiten alistamiento']],
+    Articulos: [['sku', 'Código del artículo (obligatorio)'], ['descripcion', 'Nombre'], ['ubicacion', 'Bodega o sede; déjela vacía si solo hay una'], ['origen', 'Distribución: ubicación que abastece a esta'], ['tipo', 'Comprado, Fabricado o Trasladado (informativo)'], ['lead_time', 'Días de compra, fabricación o traslado'], ['moq', 'Pedido mínimo'], ['multiplo', 'Múltiplo de pedido'], ['ciclo_pedido', 'Días entre pedidos impuestos'], ['buffer', 'S si lleva buffer, N si no'], ['tipo_buffer', 'Vacío = reposición normal; MM = mín-máx (sin zona amarilla); RO = zonas manuales; LT = sin buffer pero vigilado por lead time'], ['zona_roja', 'Solo RO: valor manual de la zona roja'], ['zona_amarilla', 'Solo RO: valor manual de la zona amarilla'], ['zona_verde', 'Solo RO: valor manual de la zona verde'],['factor_lt', 'Opcional: reemplaza el factor de lead time automático'], ['factor_var', 'Opcional: reemplaza el factor de variabilidad automático'], ['daf', 'Factor de ajuste de demanda (1 = sin ajuste)'], ['inventario', 'Disponible hoy'], ['costo', 'Costo unitario'], ['und_estiba', 'Opcional: unidades por estiba, para proyectar espacio'], ['recurso', 'Opcional: recurso crítico que lo fabrica'], ['min_und', 'Opcional: minutos de ese recurso por unidad'], ['proveedor', 'Opcional: proveedor, para armar pedidos con mínimo de compra'], ['perfil', 'Opcional: perfil de buffer asignado a mano, por ejemplo PLH. Vacío = se calcula solo'], ['min_exhibicion', 'Opcional (retail): unidades mínimas de exhibición; la zona roja no baja de ahí y las zonas quedan en enteros'], ['tolerancia_cliente', 'Opcional: días que el cliente está dispuesto a esperar'], ['var_suministro', 'Opcional: variabilidad del proveedor o de la planta: A alta, M media, B baja. Manda la peor entre esta y la de la demanda'], ['familia', 'Opcional: familia de alistamiento; dos órdenes seguidas de la misma familia no repiten alistamiento'], ['costo_pedido', 'Opcional: costo de hacer un pedido o un alistamiento, para calcular el lote económico']],
+    Recepciones: [['sku', 'Código'], ['ubicacion', 'Ubicación, si aplica'], ['fecha_pedido', 'Opcional: fecha en que se hizo el pedido'], ['fecha_prometida', 'Fecha en que debía llegar'], ['fecha_real', 'Fecha en que llegó'], ['cantidad', 'Opcional: unidades recibidas']],
     Rutas: [['sku', 'Código del artículo fabricado'], ['secuencia', 'Orden de la operación: 10, 20, 30…'], ['recurso', 'Recurso donde se hace'], ['min_und', 'Minutos por unidad'], ['alistamiento_min', 'Opcional: minutos de alistamiento; vacío = el del recurso'], ['recurso_alterno', 'Opcional: otro recurso que puede hacer la operación; se usa el que termine antes']],
     Variables: [['fecha', 'Cualquier día del periodo (mes o semana)'], ['variable', 'Nombre: precio, promocion, temperatura…'], ['sku', 'Vacío = aplica a todos los artículos'], ['ubicacion', 'Ubicación, si aplica'], ['valor', 'Valor de la variable en ese periodo; incluya también los periodos futuros que conozca']],
     Festivos: [['fecha', 'Día no laborable']],
@@ -592,7 +674,9 @@
     ['xyzX', 'XYZ: CV diario hasta el que es X', 'num'], ['xyzY', 'XYZ: CV diario hasta el que es Y', 'num'],
     ['fsnF', 'FSN: fracción de días con demanda desde la que es F', 'num'], ['fsnS', 'FSN: fracción de días con demanda desde la que es S', 'num'],
     ['nsG1', 'Nivel de servicio del grupo 1', 'num'], ['nsG2', 'Nivel de servicio del grupo 2', 'num'], ['nsG3', 'Nivel de servicio del grupo 3', 'num'],
-    ['revision', 'Políticas clásicas: días entre revisiones', 'num'], ['politicaDespacho', 'Despacho directo: días entre órdenes hasta los que aplica', 'num'], ['ocupacion', 'Ocupación objetivo de la bodega (0,8 = 80 %)', 'num']
+    ['revision', 'Políticas clásicas: días entre revisiones', 'num'], ['politicaDespacho', 'Despacho directo: días entre órdenes hasta los que aplica', 'num'], ['ocupacion', 'Ocupación objetivo de la bodega (0,8 = 80 %)', 'num'],
+    ['tsLimite', 'Señal de rastreo: límite a partir del cual hay sesgo', 'num'], ['cvLTbajo', 'Lead time medido: variación hasta la que es baja', 'num'], ['cvLTmedio', 'Lead time medido: variación hasta la que es media', 'num'],
+    ['conteoA', 'Conteo cíclico: días hábiles entre conteos de la clase A', 'num'], ['conteoB', 'Conteo cíclico: días hábiles entre conteos de la clase B', 'num'], ['conteoC', 'Conteo cíclico: días hábiles entre conteos de la clase C', 'num']
   ];
   function vAjustes() {
     var S = R.settings;
@@ -633,6 +717,10 @@
       '<h3>18. Artículos sin buffer y modelo híbrido</h3><p>Un artículo sin buffer se pide contra la demanda: lo que hoy le exigen quienes lo consumen, menos su disponible y su tránsito; solo esa orden neta baja a sus componentes. En distribución, si el origen no tiene buffer y los destinos sí, la corrida se decide con el flujo neto agregado: se lanza cuando lo que falta para llevar todos los destinos al tope verde alcanza el pedido mínimo del origen.</p>' +
       '<h3>19. Variabilidad del suministro, pronóstico de juicio y regresión múltiple</h3><p>La columna <code>var_suministro</code> (A, M o B) hace que mande la peor entre la variabilidad de la demanda y la del proveedor. Un ajuste de tipo <code>adu</code> fija el consumo diario a criterio del planeador mientras esté vigente. Con la hoja Variables (precio, promoción, clima) entra a la competencia una regresión múltiple; en el tramo de prueba usa los valores reales de esas variables.</p>' +
       '<h3>20. Programación avanzada</h3><p>Opcionalmente usa las horas extra de cada recurso, elige el recurso alterno de una operación cuando termina antes, no repite alistamiento entre órdenes seguidas de la misma familia, y puede agrupar por familia dentro del mismo color de prioridad.</p>' +
+      '<h3>21. Demanda intermitente y señal de rastreo</h3><p>Para artículos que pasan varios periodos sin demanda compite además el método de Croston, que pronostica por separado el tamaño de cada demanda y el tiempo entre demandas. La señal de rastreo divide la suma de los errores por el error absoluto medio; fuera de ±6 el pronóstico está sesgado y conviene revisarlo.</p>' +
+      '<h3>22. Cumplimiento del suministro</h3><p>Con la hoja Recepciones se mide, por artículo, el porcentaje de entregas a tiempo, el atraso promedio y la desviación del lead time. Esa desviación define la variabilidad del suministro cuando no se fijó a mano, y entra al inventario de seguridad de las políticas clásicas con <code>√(L × σd² + ADU² × σL²)</code>. El surtido teórico del mín-máx es <code>1 − faltante esperado por ciclo ÷ lote</code>.</p>' +
+      '<h3>23. Lote económico, indicadores y conteo cíclico</h3><p>Con <code>costo_pedido</code> se calcula el lote económico <code>√(2 × demanda anual × costo de pedir ÷ costo de mantener)</code> y se compara con la zona verde; es una referencia para negociar pedidos mínimos, no cambia las zonas. Analítica muestra la rotación, los días de inventario, el inventario sobre el tope verde y el inmovilizado, y cuántos artículos contar cada día según su clase ABC.</p>' +
+      '<h3>24. Centralizar o descentralizar</h3><p>En distribución, la pestaña de la red compara el inventario promedio objetivo de tres diseños: buffer en el centro y en las sedes, solo en el centro, o solo en las sedes. La variabilidad agrupada es menor que la suma de las variabilidades de cada sede; esa es la ganancia de centralizar, a cambio de que el cliente espere el traslado.</p>' +
       '<h3>Alcance de esta versión</h3><p>La programación no solapa operaciones ni parte lotes, y no busca la secuencia óptima: aplica reglas simples. Los pasos de DDS&OP están como lista de verificación y como proyecciones; las reuniones y decisiones son de la empresa.</p>' +
       '<p class="nota">DDMRP es una marca del Demand Driven Institute. Esta herramienta es independiente y no está certificada por esa entidad.</p></div></div>';
   }
@@ -697,8 +785,9 @@
         buffer: ['s', 'si', '1', 'x', 'true', 'y', 'yes'].indexOf(b) >= 0, factor_lt: a.factor_lt, factor_var: a.factor_var,
         daf: E.num(a.daf, 1), inventario: E.num(a.inventario, 0), costo: E.num(a.costo, 0),
         tipo_buffer: txt(a.tipo_buffer).toUpperCase(), zona_roja: a.zona_roja, zona_amarilla: a.zona_amarilla, zona_verde: a.zona_verde,
-        und_estiba: a.und_estiba, recurso: txt(a.recurso), min_und: a.min_und, proveedor: txt(a.proveedor), perfil: txt(a.perfil).toUpperCase(), min_exhibicion: a.min_exhibicion, tolerancia_cliente: a.tolerancia_cliente, var_suministro: txt(a.var_suministro), familia: txt(a.familia) };
+        und_estiba: a.und_estiba, recurso: txt(a.recurso), min_und: a.min_und, proveedor: txt(a.proveedor), perfil: txt(a.perfil).toUpperCase(), min_exhibicion: a.min_exhibicion, tolerancia_cliente: a.tolerancia_cliente, var_suministro: txt(a.var_suministro), familia: txt(a.familia), costo_pedido: a.costo_pedido };
     });
+    d.recepciones = (hojas.recepciones || []).filter(function (x) { return txt(x.sku); }).map(function (x) { return { sku: txt(x.sku), ubicacion: txt(x.ubicacion), fecha_pedido: E.parseDate(x.fecha_pedido) || '', fecha_prometida: E.parseDate(x.fecha_prometida) || '', fecha_real: E.parseDate(x.fecha_real) || '', cantidad: x.cantidad }; }).filter(function (x) { return x.fecha_real; });
     d.rutas = (hojas.rutas || []).filter(function (x) { return txt(x.sku) && txt(x.recurso); }).map(function (x) { return { sku: txt(x.sku), secuencia: E.num(x.secuencia, 0), recurso: txt(x.recurso), min_und: E.num(x.min_und, 0), alistamiento_min: x.alistamiento_min, recurso_alterno: txt(x.recurso_alterno) }; });
     d.variables = (hojas.variables || []).map(function (x) { return { fecha: E.parseDate(x.fecha), variable: txt(x.variable), sku: txt(x.sku), ubicacion: txt(x.ubicacion), valor: E.num(x.valor, null) }; }).filter(function (x) { return x.fecha && x.variable && x.valor != null; });
     d.festivos = (hojas.festivos || []).map(function (x) { return { fecha: E.parseDate(x.fecha) }; }).filter(function (x) { return x.fecha; });
@@ -758,7 +847,7 @@
   function plantillaVacia(completa) {
     if (!window.XLSX) { st.msg = { t: 'err', h: 'No se pudo cargar el generador de Excel. Revise la conexión a internet y recargue la página.' }; render(); return; }
     var X = window.XLSX, wb = X.utils.book_new(), prod = st.modo === 'produccion', leame = [['Hoja', 'Columna', 'Qué va ahí']];
-    var orden = ['Articulos', 'Estructura', 'Historia', 'Pedidos', 'Suministro'].concat(completa ? ['Ajustes', 'Proveedores', 'Descuentos', 'Rangos', 'Perfiles', 'Variables', 'Recursos', 'Rutas', 'Festivos'] : []);
+    var orden = ['Articulos', 'Estructura', 'Historia', 'Pedidos', 'Suministro'].concat(completa ? ['Ajustes', 'Proveedores', 'Descuentos', 'Rangos', 'Perfiles', 'Variables', 'Recepciones', 'Recursos', 'Rutas', 'Festivos'] : []);
     var basicas = ['sku', 'descripcion', 'ubicacion', 'origen', 'tipo', 'lead_time', 'moq', 'multiplo', 'ciclo_pedido', 'buffer', 'inventario', 'costo'];
     orden.forEach(function (h) {
       if (!prod && ['Estructura', 'Recursos', 'Rutas', 'Festivos'].indexOf(h) >= 0) return;
@@ -783,6 +872,7 @@
     hoja('Descuentos', d.descuentos || [], ['sku', 'ubicacion', 'cantidad_desde', 'descuento_pct']);
     if (st.modo === 'produccion') { hoja('Rutas', d.rutas || [], ['sku', 'secuencia', 'recurso', 'min_und', 'alistamiento_min', 'recurso_alterno']); hoja('Festivos', d.festivos || [], ['fecha']); }
     hoja('Variables', d.variables || [], ['fecha', 'variable', 'sku', 'ubicacion', 'valor']);
+    hoja('Recepciones', d.recepciones || [], ['sku', 'ubicacion', 'fecha_pedido', 'fecha_prometida', 'fecha_real', 'cantidad']);
     hoja('Rangos', d.rangos || [], ['tipo', 'lt_corto_max', 'lt_medio_max']);
     hoja('Perfiles', d.perfiles || [], ['perfil', 'factor_lt', 'factor_var']);
     if (st.modo === 'produccion') hoja('Recursos', d.recursos || [], ['recurso', 'minutos_dia', 'dias_semana', 'alistamiento_min', 'extra_min_dia']);

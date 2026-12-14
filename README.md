@@ -30,7 +30,7 @@ Cómo funciona: la interfaz se escribe en español (`js/app.js`) y cada texto se
 - **En el tiempo**: comportamiento del buffer día a día, simulado o real.
 - **Analítica**: integridad de los puntos de desacople, agotados y excesos, frecuencia de orden planeada frente a observada, integridad de la señal.
 - **Proyección**: capital de trabajo, espacio, carga de recursos y frecuencia de orden ante un escenario de demanda.
-- **Pronósticos**: trece métodos que compiten por artículo, incluidos ARIMA y regresión con estacionalidad; gana el de menor MAD en un tramo de prueba. Correlogramas de la serie y de los residuos. Solo alimentan el ADU.
+- **Pronósticos**: catorce métodos que compiten por artículo, incluidos ARIMA, regresión con estacionalidad y Croston para demanda intermitente; gana el de menor MAD en un tramo de prueba. Correlogramas de la serie y de los residuos. Solo alimentan el ADU.
 - **Modelo preentrenado (opcional)**: un modelo fundacional de series de tiempo (t0-alpha) que corre en el navegador y entra a la misma competencia.
 - **Armado de pedidos**: agrupa por proveedor y completa hasta el mínimo de compra o hasta llenar el camión, según la prioridad de buffer.
 - **Descuentos por volumen**: compara el ahorro del siguiente escalón de precio con el costo de mantener el inventario adicional.
@@ -38,6 +38,11 @@ Cómo funciona: la interfaz se escribe en español (`js/app.js`) y cada texto se
 - **Retail**: mínimo de exhibición y zonas en unidades enteras; artículos que se aceleran y artículos lentos.
 - **Clasificación ABC · XYZ · FSN**: volumen, variabilidad y frecuencia de movimiento, con grupo de prioridad y nivel de servicio.
 - **Comparación con políticas clásicas**: inventario promedio del buffer frente a mín-máx (s, S) y revisión periódica (R, S).
+- **Señal de rastreo**: avisa cuando el pronóstico de un artículo falla siempre hacia el mismo lado.
+- **Cumplimiento del suministro**: con la hoja Recepciones mide entregas a tiempo, atraso y desviación del lead time; esa medida define la variabilidad del suministro y entra al inventario de seguridad y al surtido teórico de las políticas clásicas.
+- **Lote económico**: con el costo de pedir, compara el lote económico con la zona verde y estima el sobrecosto anual.
+- **Indicadores y conteo cíclico**: rotación, días de inventario, inventario sobre el tope verde e inmovilizado; artículos por contar cada día según la clase ABC.
+- **Centralizar o descentralizar**: en distribución, compara el inventario de tener buffer en el centro y las sedes, solo en el centro o solo en las sedes.
 - **Despacho directo o desde nodo central**, según cuánto dura el pedido mínimo.
 - **Plantillas**: mínima vacía, completa vacía o llena con ejemplo; acepta nombres de columna habituales de un ERP.
 - **Artículos sin buffer**: pedido contra demanda, neto de inventario y tránsito.

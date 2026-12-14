@@ -63,7 +63,7 @@
   function art(sku, desc, tipo, lt, moq, mult, ciclo, buffer, costo, ubic, origen) {
     return { sku: sku, descripcion: desc, ubicacion: ubic || '', origen: origen || '', tipo: tipo, lead_time: lt, moq: moq, multiplo: mult, ciclo_pedido: ciclo,
       buffer: buffer, tipo_buffer: '', zona_roja: '', zona_amarilla: '', zona_verde: '', factor_lt: '', factor_var: '', daf: 1, inventario: 0, costo: costo,
-      und_estiba: '', recurso: '', min_und: '', proveedor: '', perfil: '', min_exhibicion: '', tolerancia_cliente: '', familia: '', var_suministro: '' };
+      und_estiba: '', recurso: '', min_und: '', proveedor: '', perfil: '', min_exhibicion: '', tolerancia_cliente: '', familia: '', var_suministro: '', costo_pedido: '' };
   }
   function pon(d, sku, campos) { d.articulos.forEach(function (a) { if (a.sku === sku) Object.assign(a, campos); }); }
 
@@ -85,7 +85,8 @@
       art('TELA-NG', 'Tela negra (metros)', 'Comprado', 20, 200, 0, 0, true, 16000),
       art('MALLA-NY', 'Malla de nylon (metros)', 'Comprado', 25, 150, 0, 0, true, 19000),
       art('MARCO-PL', 'Marco plástico de espaldar', 'Comprado', 10, 0, 0, 0, false, 11000),
-      art('TORN-KIT', 'Kit de tornillería', 'Comprado', 5, 500, 0, 7, true, 2400)
+      art('TORN-KIT', 'Kit de tornillería', 'Comprado', 5, 500, 0, 7, true, 2400),
+      art('REP-BRAZO', 'Repuesto: par de brazos', 'Comprado', 10, 20, 0, 0, true, 38000)
     ];
     d.estructura = [
       ['SILLA-EJ', 'BASE-5', 1], ['SILLA-EJ', 'ASIENTO-T', 1], ['SILLA-EJ', 'ESPALDAR-M', 1], ['SILLA-EJ', 'PISTON-G', 1], ['SILLA-EJ', 'TELA-NG', 0.5], ['SILLA-EJ', 'TORN-KIT', 1],
@@ -101,6 +102,10 @@
       historia(r, hoy, 'SILLA-VI', '', { base: 18, tend: -0.1, amp: 0.1, pico: 7, cv: 1.3, promo: [3, 9] }),
       historia(r, hoy, 'RUEDA-50', '', { base: 14, cv: 2 })
     );
+    // Un repuesto de demanda intermitente: se vende pocas veces al mes y en cantidades variables
+    var yi = +hoy.slice(0, 4), mi = +hoy.slice(5, 7) - 36; while (mi < 1) { mi += 12; yi--; }
+    var iniI = yi + '-' + String(mi).padStart(2, '0') + '-01', NI = E.dayDiff(iniI, hoy);
+    for (var di = 0; di < NI; di++) if (r() < 0.022) d.historia.push({ fecha: E.addDays(iniI, di), sku: 'REP-BRAZO', ubicacion: '', cantidad: 4 + Math.floor(r() * 22) });
     // Ejemplos de lo demás que maneja la app: mín-máx, artículo gestionado por lead time, ajuste planeado, espacio y capacidad
     pon(d, 'TORN-KIT', { tipo_buffer: 'MM', und_estiba: 2000 });
     pon(d, 'MARCO-PL', { tipo_buffer: 'LT' });
@@ -120,7 +125,15 @@
     d.recursos.push({ recurso: 'Ensamble 2', minutos_dia: 600, dias_semana: 5, alistamiento_min: 15, extra_min_dia: 0 });
     d.rutas.forEach(function (x) { x.recurso_alterno = x.recurso === 'Ensamble' ? 'Ensamble 2' : ''; });
     pon(d, 'SILLA-EJ', { familia: 'Sillas con espaldar' }); pon(d, 'SILLA-OP', { familia: 'Sillas con espaldar' }); pon(d, 'SILLA-VI', { familia: 'Sillas fijas' });
-    pon(d, 'PISTON-G', { var_suministro: 'A' });
+    // Recepciones pasadas: con ellas se mide el cumplimiento y la variabilidad real de cada proveedor
+    d.recepciones = [];
+    [['PISTON-G', 35, 9, 900000], ['RUEDA-50', 12, 1, 250000], ['ALUM-BR', 15, 2, 300000], ['TELA-NG', 20, 5, 200000], ['MALLA-NY', 25, 3, 200000], ['TORN-KIT', 5, 0.4, 80000]].forEach(function (x) {
+      pon(d, x[0], { costo_pedido: x[3] });
+      for (var k = 1; k <= 10; k++) {
+        var real = E.addDays(hoy, -k * Math.round(x[1] * 0.9) - 3), dev = Math.round(gauss(r) * x[2] + x[2] * 0.4);
+        d.recepciones.push({ sku: x[0], ubicacion: '', fecha_pedido: E.addDays(real, -(x[1] + dev)), fecha_prometida: E.addDays(real, -dev), fecha_real: real, cantidad: '' });
+      }
+    });
     // Variable explicativa: la silla visitante tiene promoción en marzo y septiembre
     d.variables = [];
     for (var mv = -36; mv <= 6; mv++) {
@@ -177,6 +190,14 @@
     d.articulos.forEach(function (a) { if (!a.origen) a.proveedor = a.sku === 'VEN-PIE' || a.sku === 'LIC-15' ? 'Electro Oriente' : 'Hogar Global'; });
     d.proveedores = [{ proveedor: 'Electro Oriente', minimo_valor: '', minimo_estibas: 300 }, { proveedor: 'Hogar Global', minimo_valor: 100000000, minimo_estibas: '' }];
     d.rutas = []; d.festivos = []; d.descuentos = [];
+    d.recepciones = [];
+    [['LIC-15', 30, 3], ['VEN-PIE', 45, 10], ['PLA-VAP', 25, 2], ['OLL-ARR', 35, 4]].forEach(function (x) {
+      d.articulos.forEach(function (a) { if (a.sku === x[0] && !a.origen) a.costo_pedido = 1200000; });
+      for (var k = 1; k <= 10; k++) {
+        var real = E.addDays(hoy, -k * Math.round(x[1] * 0.9) - 3), dev = Math.round(gauss(r) * x[2] + x[2] * 0.4);
+        d.recepciones.push({ sku: x[0], ubicacion: cedi, fecha_pedido: E.addDays(real, -(x[1] + dev)), fecha_prometida: E.addDays(real, -dev), fecha_real: real, cantidad: '' });
+      }
+    });
     // Ejemplo de retail: mínimo de exhibición en dos sedes
     d.articulos.forEach(function (a) { if (a.sku === 'PLA-VAP' && a.origen) a.min_exhibicion = 45; if (a.origen) a.tolerancia_cliente = 0; });
     d.ajustes = [{ sku: 'VEN-PIE', ubicacion: 'Barranquilla', tipo: 'demanda', factor: 1.25, desde: E.addDays(hoy, -5), hasta: E.addDays(hoy, 60) }];

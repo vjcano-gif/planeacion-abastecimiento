@@ -62,6 +62,9 @@
     revision: 30,            // días entre revisiones de las políticas clásicas, si el artículo no tiene ciclo de pedido
     politicaDespacho: 7,     // días: por debajo, el artículo es candidato a despacho directo
     ocupacion: 0.8,          // ocupación objetivo de la bodega
+    tsLimite: 6,             // señal de rastreo: fuera de ±este valor el pronóstico está sesgado
+    cvLTbajo: 0.1, cvLTmedio: 0.25,   // variabilidad del lead time medida: desviación ÷ lead time
+    conteoA: 20, conteoB: 60, conteoC: 120,   // conteo cíclico: días hábiles entre conteos por clase
     hoy: ''                  // vacío = fecha del sistema
   };
 
@@ -300,7 +303,31 @@
     for (t = best.p; t < m; t++) fit[t + off] = y[t + off] - bz.e[t];
     return { fit: fit, fc: fc, params: 'ARIMA(' + best.p + ',' + el.d + ',' + best.q + ')' + (el.D ? ' con diferencia estacional' : '') };
   }
+  /* Croston, para demanda intermitente: suaviza por separado el tamaño de la demanda y el número de periodos
+     entre demandas, y solo los actualiza cuando hay demanda. El pronóstico por periodo es tamaño ÷ intervalo. */
+  function mCroston(y, h) {
+    var n = y.length, ceros = 0, i;
+    for (i = 0; i < n; i++) if (!(y[i] > 0)) ceros++;
+    if (n < 6 || ceros / n < 0.2 || n - ceros < 2) return null;
+    var best = null;
+    [0.1, 0.15, 0.2, 0.3].forEach(function (a) {
+      var z = null, p = null, cnt = 1, sse = 0, fit = [];
+      for (var t = 0; t < n; t++) {
+        var f = z == null ? NaN : z / p; fit.push(f);
+        if (!isNaN(f)) { var e = y[t] - f; sse += e * e; }
+        if (y[t] > 0) { if (z == null) { z = y[t]; p = cnt; } else { z = a * y[t] + (1 - a) * z; p = a * cnt + (1 - a) * p; } cnt = 1; } else cnt++;
+      }
+      if (z != null && (!best || sse < best.sse)) best = { sse: sse, fit: fit, fc: flat(z / p, h), params: 'α=' + a + ', demanda cada ' + p.toFixed(1) + ' periodos' };
+    });
+    return best;
+  }
+  function normPdf(x) { return Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI); }
+  function normCdf(x) {
+    var t = 1 / (1 + 0.2316419 * Math.abs(x)), d = normPdf(x) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return x >= 0 ? 1 - d : d;
+  }
   var METODOS = [
+    { id: 'croston', nombre: 'Croston (demanda intermitente)', fn: mCroston },
     { id: 'regest', nombre: 'Regresión con tendencia y estacionalidad', fn: mRegEst },
     { id: 'arima', nombre: 'ARIMA (Box-Jenkins)', fn: mARIMA },
     { id: 'ingenuo', nombre: 'Ingenuo (último valor)', fn: mNaive },
@@ -597,6 +624,27 @@
       return { nombres: nombres, hist: hist, fut: fut };
     }
 
+    /* Cumplimiento del suministro: con las fechas prometida y real de cada recepción se mide el atraso,
+       el porcentaje a tiempo y la desviación del lead time, que define la variabilidad del suministro. */
+    var recs = new Map();
+    (data.recepciones || []).forEach(function (x) {
+      var id = idOf(x.sku, x.ubicacion), fr = parseDate(x.fecha_real), fp = parseDate(x.fecha_prometida), fo = parseDate(x.fecha_pedido);
+      if (!nodes.has(id) || !fr || (!fp && !fo)) return;
+      if (!recs.has(id)) recs.set(id, { atr: [], lt: [] });
+      var o = recs.get(id);
+      if (fp) o.atr.push(dayDiff(fp, fr));
+      if (fo) o.lt.push(dayDiff(fo, fr));
+    });
+    function sdev(a) { if (a.length < 2) return 0; var m = 0, v = 0; a.forEach(function (x) { m += x; }); m /= a.length; a.forEach(function (x) { v += (x - m) * (x - m); }); return Math.sqrt(v / (a.length - 1)); }
+    function prom(a) { var t = 0; a.forEach(function (x) { t += x; }); return a.length ? t / a.length : null; }
+    function cumplimiento(id, ltNominal) {
+      var o = recs.get(id); if (!o) return null;
+      var n = Math.max(o.atr.length, o.lt.length), sL = o.lt.length >= 2 ? sdev(o.lt) : sdev(o.atr), ltP = o.lt.length ? prom(o.lt) : null, ref = ltP || ltNominal || 1;
+      var cvL = sL / Math.max(ref, 1e-9);
+      return { n: n, aTiempo: o.atr.length ? o.atr.filter(function (d) { return d <= 0; }).length / o.atr.length : null, atraso: o.atr.length ? prom(o.atr) : null,
+        ltProm: ltP, sL: sL, cvLT: cvL, cat: cvL <= S.cvLTbajo ? 'baja' : cvL <= S.cvLTmedio ? 'media' : 'alta' };
+    }
+
     var dep = new Map(), out = [], listo = {};
     order.forEach(function (n) {
       var a = n.a, r = { id: n.id, sku: a.sku, ubicacion: a.ubicacion || '', origen: a.origen || '', descripcion: a.descripcion || '',
@@ -606,6 +654,8 @@
         parents: n.parents.map(function (p) { return { id: p.n.id, q: p.q }; }) };
       r.dlt = dlt(n);
       r.directa = n.directa;
+      r.sum = cumplimiento(n.id, r.lt);
+      r.costoPedido = num(a.costo_pedido, 0);
       r.serie = n.serie;
 
       // ADU
@@ -618,6 +668,13 @@
       for (i = 0; i < fc.fc.length && dd < W; i++) { acc += fc.fc[i]; dd += B.nextDias[i]; }
       r.aduFuturo = dd ? acc / dd : null;
       r.pron = { labels: B.labels, y: y, nextLabels: B.nextLabels, fc: fc.fc, fit: fc.fit, metodos: fc.metodos, mejor: fc.mejor, params: fc.params, prueba: fc.prueba, externo: fc.externo || null, s: B.s, H: H };
+      // Señal de rastreo: suma de errores ÷ desviación absoluta media, sobre los últimos periodos del método ganador
+      var ets = []; fc.fit.forEach(function (v, k) { if (v != null && !isNaN(v)) ets.push(y[k] - v); });
+      ets = ets.slice(-12);
+      if (ets.length >= 4) {
+        var se = 0, sa = 0; ets.forEach(function (e) { se += e; sa += Math.abs(e); });
+        r.pron.ts = sa > 0 ? se / (sa / ets.length) : 0; r.pron.tsN = ets.length;
+      }
       if (y.length >= 8) {
         r.pron.acf = acf(y, Math.min(24, Math.floor(y.length / 2)));
         r.pron.patron = patron(r.pron.acf, B.s);
@@ -709,6 +766,8 @@
       // Variabilidad del suministro (columna var_suministro: A, M o B): manda la peor de las dos
       var vs0 = String(a.var_suministro || '').trim().toUpperCase().charAt(0), ordV = { baja: 0, media: 1, alta: 2 };
       r.varSuministro = vs0 === 'A' || vs0 === 'H' ? 'alta' : vs0 === 'M' ? 'media' : vs0 === 'B' || vs0 === 'L' ? 'baja' : null;
+      r.varSumMedida = false;
+      if (!r.varSuministro && r.sum && r.sum.n >= 3) { r.varSuministro = r.sum.cat; r.varSumMedida = true; }
       r.varDemanda = r.catVar;
       if (r.varSuministro && ordV[r.varSuministro] > ordV[r.catVar]) r.catVar = r.varSuministro;
       // Perfil asignado a mano en la columna «perfil» (por ejemplo PLH): manda sobre el cálculo automático
@@ -820,8 +879,20 @@
       r.cobertura = r.adu > 0 && r.inventario != null ? r.inventario / r.adu : null;
       if (!r.buffer) return;
       var k = normInv(r.nivelServicio), L = Math.max(0, r.dlt), Rv = r.ciclo > 0 ? r.ciclo : S.revision, sg = r.sigmaDia * r.daf;
-      var ssL = k * sg * Math.sqrt(L), ssRL = k * sg * Math.sqrt(Rv + L);
-      r.clasico = { k: k, R: Rv, s: r.adu * L + ssL, S: r.adu * (Rv + L) + ssRL, ssL: ssL, ssRL: ssRL };
+      // Con lead time incierto, la desviación de la demanda durante el lead time es √(L·σd² + D²·σL²)
+      var sLt = r.sum ? r.sum.sL : 0, sigL = Math.sqrt(L * sg * sg + r.adu * r.adu * sLt * sLt), sigRL = Math.sqrt((Rv + L) * sg * sg + r.adu * r.adu * sLt * sLt);
+      var ssL = k * sigL, ssRL = k * sigRL;
+      r.clasico = { k: k, R: Rv, s: r.adu * L + ssL, S: r.adu * (Rv + L) + ssRL, ssL: ssL, ssRL: ssRL, sigL: sigL, sLt: sLt };
+      // Tasa de surtido teórica del mín-máx: 1 − faltante esperado por ciclo ÷ lote
+      var Qc = Math.max(r.clasico.S - r.clasico.s, 1e-9), zc = sigL > 0 ? ssL / sigL : 0, esc = sigL > 0 ? -ssL * (1 - normCdf(zc)) + sigL * normPdf(zc) : 0;
+      r.clasico.surtido = Math.max(0, Math.min(1, 1 - esc / Qc));
+      // Lote económico: equilibra el costo de pedir con el de mantener
+      if (r.costoPedido > 0 && r.adu > 0 && r.costo > 0) {
+        var Da = r.adu * 365, Hc = S.tasaInv * r.costo, qe = Math.sqrt(2 * Da * r.costoPedido / Hc);
+        var ct = function (q) { return q > 0 ? Da / q * r.costoPedido + q / 2 * Hc : null; };
+        r.eoq = { q: qe, costoEoq: ct(qe), costoVerde: ct(r.verde), razon: r.verde / qe, dias: qe / r.adu };
+        r.eoq.exceso = r.eoq.costoVerde - r.eoq.costoEoq;
+      }
       r.clasico.invMinMax = ssL + Math.max(0, r.clasico.S - r.clasico.s) / 2;   // (s,S): seguridad + medio lote
       r.clasico.invRS = ssRL + r.adu * Rv / 2;                                   // (R,S): seguridad + media revisión
       r.clasico.estado = r.inventario < r.clasico.s ? 'Bajo el punto de reorden' : r.inventario > r.clasico.S ? 'Sobreinventario' : 'Ideal';
